@@ -1,0 +1,414 @@
+using System.Globalization;
+using System.IO;
+using System.Text.RegularExpressions;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using AsistenteFotosAndroid.Models;
+using MediaDevices;
+
+namespace AsistenteFotosAndroid.Services;
+
+public class AndroidMediaScanner
+{
+    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".gif", ".bmp"
+    };
+
+    private static readonly HashSet<string> VideoExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mp4", ".mov", ".3gp", ".mkv", ".webm", ".avi", ".m4v"
+    };
+
+    private static readonly HashSet<string> DocumentExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods", ".odp", ".rtf", ".txt", ".csv"
+    };
+
+    private static readonly Regex FileNameDateRegex = new(
+        @"(20\d{2})[-_]?(\d{2})[-_]?(\d{2})",
+        RegexOptions.Compiled);
+
+    private record CategoryScanRule(
+        MediaCategoryType Type,
+        string Title,
+        string Subtitle,
+        string Icon,
+        string FolderName,
+        string[] RelativePaths,
+        bool IncludeSubdirectories,
+        bool OnlyDocuments = false);
+
+    private static readonly CategoryScanRule[] Rules =
+    {
+        new(
+            MediaCategoryType.Camera,
+            "Fotos y vídeos de la cámara",
+            "Las fotos y vídeos que has hecho con tu móvil",
+            "📸",
+            "01_Camara",
+            new[] { @"DCIM\Camera", @"DCIM\OpenCamera", @"DCIM\100ANDRO", @"DCIM\100MEDIA" },
+            false
+        ),
+        new(
+            MediaCategoryType.WhatsApp,
+            "Fotos y vídeos de WhatsApp",
+            "Las fotos y vídeos que te han enviado por WhatsApp",
+            "💬",
+            "02_WhatsApp",
+            new[]
+            {
+                @"Android\media\com.whatsapp\WhatsApp\Media\WhatsApp Images",
+                @"Android\media\com.whatsapp\WhatsApp\Media\WhatsApp Video",
+                @"WhatsApp\Media\WhatsApp Images",
+                @"WhatsApp\Media\WhatsApp Video",
+                @"Android\media\com.whatsapp.w4b\WhatsApp Business\Media\WhatsApp Business Images",
+                @"Android\media\com.whatsapp.w4b\WhatsApp Business\Media\WhatsApp Business Video"
+            },
+            false
+        ),
+        new(
+            MediaCategoryType.Telegram,
+            "Fotos y vídeos de Telegram",
+            "Recuerdos guardados desde Telegram",
+            "✈️",
+            "03_Telegram",
+            new[]
+            {
+                @"Pictures\Telegram",
+                @"Movies\Telegram",
+                @"Telegram\Telegram Images",
+                @"Telegram\Telegram Video",
+                @"Android\media\org.telegram.messenger\Telegram\Telegram Images",
+                @"Android\media\org.telegram.messenger\Telegram\Telegram Video"
+            },
+            false
+        ),
+        new(
+            MediaCategoryType.Screenshots,
+            "Capturas de pantalla",
+            "Pantallazos que has guardado en el móvil",
+            "📱",
+            "04_Capturas",
+            new[] { @"DCIM\Screenshots", @"Pictures\Screenshots" },
+            false
+        ),
+        new(
+            MediaCategoryType.Downloads,
+            "Fotos descargadas",
+            "Imágenes y vídeos guardados en la carpeta Descargas",
+            "📥",
+            "05_Descargas",
+            new[] { @"Download", @"Downloads" },
+            false
+        ),
+        new(
+            MediaCategoryType.Documents,
+            "Documentos importantes (PDF, Word, Excel...)",
+            "Facturas, PDFs, Word, Excel y archivos guardados en tu móvil o WhatsApp",
+            "📄",
+            "06_Documentos",
+            new[]
+            {
+                @"Documents",
+                @"Documentos",
+                @"Download",
+                @"Downloads",
+                @"Android\media\com.whatsapp\WhatsApp\Media\WhatsApp Documents",
+                @"WhatsApp\Media\WhatsApp Documents",
+                @"Android\media\com.whatsapp.w4b\WhatsApp Business\Media\WhatsApp Business Documents",
+                @"Telegram\Telegram Documents",
+                @"Android\media\org.telegram.messenger\Telegram\Telegram Documents"
+            },
+            true,
+            OnlyDocuments: true
+        )
+    };
+
+    public Task<List<MediaCategoryGroup>> ScanAsync(
+        string deviceId,
+        int testLimit,
+        IProgress<string>? statusProgress,
+        CancellationToken ct)
+    {
+        return Task.Run(() =>
+        {
+            var result = new List<MediaCategoryGroup>();
+            var device = MediaDevice.GetDevices().FirstOrDefault(d => d.DeviceId == deviceId)
+                         ?? MediaDevice.GetDevices().FirstOrDefault();
+
+            if (device == null)
+                return result;
+
+            try
+            {
+                device.Connect();
+                var roots = GetStorageRoots(device);
+
+                foreach (var rule in Rules)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    statusProgress?.Report($"Buscando en: {rule.Title}...");
+
+                    var items = new List<MediaItemInfo>();
+                    var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                    foreach (var root in roots)
+                    {
+                        foreach (var relPath in rule.RelativePaths)
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            string fullDirPath = CombineMtpPath(root, relPath);
+
+                            try
+                            {
+                                if (!device.DirectoryExists(fullDirPath))
+                                    continue;
+
+                                var dirInfo = device.GetDirectoryInfo(fullDirPath);
+                                EnumerateMediaFiles(dirInfo, rule, items, seenPaths, rule.IncludeSubdirectories, ct);
+                            }
+                            catch
+                            {
+                                // Folder inaccessible or does not exist
+                            }
+                        }
+                    }
+
+                    if (items.Count > 0)
+                    {
+                        // Sort newest first so both previews and --limit N pick the latest photos!
+                        items.Sort((a, b) =>
+                        {
+                            int cmp = b.DateTaken.CompareTo(a.DateTaken);
+                            return cmp != 0 ? cmp : string.Compare(b.FileName, a.FileName, StringComparison.OrdinalIgnoreCase);
+                        });
+
+                        result.Add(new MediaCategoryGroup
+                        {
+                            CategoryType = rule.Type,
+                            Title = rule.Title,
+                            Subtitle = rule.Subtitle,
+                            Icon = rule.Icon,
+                            FolderName = rule.FolderName,
+                            AllItems = items,
+                            TestLimit = testLimit,
+                            IsSelected = true
+                        });
+                    }
+                }
+            }
+            finally
+            {
+                try { if (device.IsConnected) device.Disconnect(); } catch { }
+            }
+
+            return result;
+        }, ct);
+    }
+
+    public Task LoadPreviewThumbnailsAsync(
+        string deviceId,
+        IEnumerable<MediaCategoryGroup> categories,
+        Dispatcher uiDispatcher,
+        CancellationToken ct)
+    {
+        return Task.Run(() =>
+        {
+            var device = MediaDevice.GetDevices().FirstOrDefault(d => d.DeviceId == deviceId)
+                         ?? MediaDevice.GetDevices().FirstOrDefault();
+            if (device == null) return;
+
+            try
+            {
+                device.Connect();
+
+                foreach (var cat in categories)
+                {
+                    if (ct.IsCancellationRequested) break;
+
+                    // Pick up to 3 recent image files (skip videos, documents & huge >18MB raw images for speed)
+                    var candidates = cat.AllItems
+                        .Where(i => !i.IsVideo && !i.IsDocument &&
+                                    (i.FileName.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
+                                     i.FileName.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase) ||
+                                     i.FileName.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
+                                     i.FileName.EndsWith(".webp", StringComparison.OrdinalIgnoreCase)) &&
+                                    (i.SizeBytes == 0 || i.SizeBytes < 18 * 1024 * 1024))
+                        .Take(3)
+                        .ToList();
+
+                    foreach (var item in candidates)
+                    {
+                        if (ct.IsCancellationRequested) break;
+
+                        try
+                        {
+                            using var ms = new MemoryStream();
+                            device.DownloadFile(item.RemotePath, ms);
+                            ms.Position = 0;
+
+                            var bmp = new BitmapImage();
+                            bmp.BeginInit();
+                            bmp.CacheOption = BitmapCacheOption.OnLoad;
+                            bmp.DecodePixelWidth = 120;
+                            bmp.StreamSource = ms;
+                            bmp.EndInit();
+                            bmp.Freeze();
+
+                            uiDispatcher.BeginInvoke(() =>
+                            {
+                                if (cat.PreviewThumbnails.Count < 3)
+                                    cat.PreviewThumbnails.Add(bmp);
+                            });
+                        }
+                        catch
+                        {
+                            // Skip corrupt/unsupported thumbnail gracefully
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore thumbnail loading errors if cable was unplugged
+            }
+            finally
+            {
+                try { if (device.IsConnected) device.Disconnect(); } catch { }
+            }
+        }, ct);
+    }
+
+    private static void EnumerateMediaFiles(
+        MediaDirectoryInfo dir,
+        CategoryScanRule rule,
+        List<MediaItemInfo> items,
+        HashSet<string> seenPaths,
+        bool recursive,
+        CancellationToken ct)
+    {
+        IEnumerable<MediaFileInfo> files;
+        try
+        {
+            files = dir.EnumerateFiles();
+        }
+        catch
+        {
+            return;
+        }
+
+        foreach (var f in files)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            string name = f.Name ?? string.Empty;
+            if (string.IsNullOrEmpty(name) || name.StartsWith("."))
+                continue;
+
+            string ext = Path.GetExtension(name);
+            bool isDocument = DocumentExtensions.Contains(ext);
+            bool isImage = ImageExtensions.Contains(ext);
+            bool isVideo = VideoExtensions.Contains(ext);
+
+            if (rule.OnlyDocuments)
+            {
+                if (!isDocument) continue;
+            }
+            else
+            {
+                if (!isImage && !isVideo) continue;
+            }
+
+            string fullPath = f.FullName;
+            if (!seenPaths.Add(fullPath))
+                continue;
+
+            DateTime dateTaken = ResolveBestDate(f, name);
+
+            items.Add(new MediaItemInfo
+            {
+                RemotePath = fullPath,
+                FileName = name,
+                SizeBytes = f.Length,
+                DateTaken = dateTaken,
+                IsVideo = isVideo,
+                IsDocument = isDocument,
+                Category = rule.Type,
+                CategoryFolderName = rule.FolderName
+            });
+        }
+
+        if (recursive)
+        {
+            foreach (var sub in dir.EnumerateDirectories())
+            {
+                if (sub.Name.Equals("Sent", StringComparison.OrdinalIgnoreCase) ||
+                    sub.Name.Equals("Private", StringComparison.OrdinalIgnoreCase) ||
+                    sub.Name.StartsWith("."))
+                {
+                    continue;
+                }
+                EnumerateMediaFiles(sub, rule, items, seenPaths, true, ct);
+            }
+        }
+    }
+
+    private static DateTime ResolveBestDate(MediaFileInfo file, string fileName)
+    {
+        if (file.DateAuthored.HasValue && file.DateAuthored.Value.Year >= 2000)
+            return file.DateAuthored.Value;
+        if (file.LastWriteTime.HasValue && file.LastWriteTime.Value.Year >= 2000)
+            return file.LastWriteTime.Value;
+        if (file.CreationTime.HasValue && file.CreationTime.Value.Year >= 2000)
+            return file.CreationTime.Value;
+
+        var m = FileNameDateRegex.Match(fileName);
+        if (m.Success &&
+            int.TryParse(m.Groups[1].Value, out int y) &&
+            int.TryParse(m.Groups[2].Value, out int mo) &&
+            int.TryParse(m.Groups[3].Value, out int d) &&
+            mo >= 1 && mo <= 12 && d >= 1 && d <= 31)
+        {
+            try { return new DateTime(y, mo, d); } catch { }
+        }
+
+        return DateTime.Now;
+    }
+
+    private static List<string> GetStorageRoots(MediaDevice device)
+    {
+        var roots = new List<string>();
+        try
+        {
+            foreach (var drive in device.GetDrives())
+            {
+                if (!string.IsNullOrWhiteSpace(drive.RootDirectory?.FullName))
+                    roots.Add(drive.RootDirectory.FullName);
+            }
+        }
+        catch { }
+
+        if (roots.Count == 0)
+        {
+            try
+            {
+                foreach (var dir in device.GetRootDirectory().EnumerateDirectories())
+                {
+                    if (!string.IsNullOrWhiteSpace(dir.FullName))
+                        roots.Add(dir.FullName);
+                }
+            }
+            catch { }
+        }
+
+        return roots;
+    }
+
+    private static string CombineMtpPath(string root, string relative)
+    {
+        string cleanRoot = root.TrimEnd('\\');
+        string cleanRel = relative.TrimStart('\\');
+        return $"{cleanRoot}\\{cleanRel}";
+    }
+}
