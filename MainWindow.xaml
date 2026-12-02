@@ -1,7 +1,7 @@
 <Window x:Class="AsistenteFotosAndroid.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="B&amp;P — Backup SmartPhone &amp; Ordena tus Fotos en PC v1.09"
+        Title="B&amp;P — Backup SmartPhone &amp; Ordena tus Fotos en PC v1.10"
         Icon="pack://application:,,,/Assets/app.ico"
         Width="940" Height="780"
         MinWidth="820" MinHeight="660"
@@ -37,7 +37,7 @@
                                     ToolTip="Pulsa para comprobar si hay una nueva versión (OTA)">
                                 <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="8" Padding="8,2">
                                     <StackPanel Orientation="Horizontal">
-                                        <TextBlock x:Name="VersionBadgeText" Text="v1.09" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentBlue}" />
+                                        <TextBlock x:Name="VersionBadgeText" Text="v1.10" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentBlue}" />
                                         <TextBlock Text=" 🔄" FontSize="11" Foreground="{StaticResource AccentBlue}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Border>

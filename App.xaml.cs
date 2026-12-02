@@ -4,7 +4,7 @@ namespace AsistenteFotosAndroid;
 
 public partial class App : System.Windows.Application
 {
-    public const string AppVersion = "1.09";
+    public const string AppVersion = "1.10";
     public static int TestLimitPerFolder { get; private set; } = 0;
 
     private void Application_Startup(object sender, StartupEventArgs e)
