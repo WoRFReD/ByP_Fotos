@@ -13,10 +13,18 @@ namespace AsistenteFotosAndroid;
 
 public partial class MainWindow : Window
 {
+    private enum WizardMode
+    {
+        Phone,
+        PcFolders,
+        GooglePhotos
+    }
+
     private readonly int _testLimit;
     private readonly UsbAndroidDetector _detector = new();
     private readonly AndroidMediaScanner _scanner = new();
     private readonly LocalFolderScanner _localScanner = new();
+    private readonly GoogleTakeoutScanner _googleScanner = new();
     private readonly BackupService _backupService = new();
     private readonly OtaUpdateService _otaService = new();
     private readonly VoiceGuideService _voice = new();
@@ -25,12 +33,13 @@ public partial class MainWindow : Window
     private OtaReleaseInfo? _availableUpdate;
     private bool _isDownloadingOta;
 
-    private bool _isPcMode;
+    private WizardMode _mode = WizardMode.Phone;
     private int _currentStep; // 0 = Home, 1..5 = Wizard steps
     private bool _isDetecting;
     private DeviceConnectionStatus _lastSpokenStatus = DeviceConnectionStatus.Disconnected;
     private DetectedPhoneInfo _currentPhone = new();
     private readonly ObservableCollection<string> _pcSourceFolders = new();
+    private readonly ObservableCollection<string> _googleSources = new();
     private List<MediaCategoryGroup> _scannedCategories = new();
     private string _selectedDestination = string.Empty;
     private string _customFolderName = string.Empty;
@@ -58,6 +67,7 @@ public partial class MainWindow : Window
         }
 
         PcFoldersItemsControl.ItemsSource = _pcSourceFolders;
+        GoogleSourcesItemsControl.ItemsSource = _googleSources;
 
         string pictures = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
         _selectedDestination = Path.Combine(pictures, "Fotos Organizadas");
@@ -96,20 +106,26 @@ public partial class MainWindow : Window
         BackHomeHeaderBtn.Visibility = step > 0 ? Visibility.Visible : Visibility.Collapsed;
         StepperBar.Visibility = step > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        Step1Panel.Visibility = (step == 1 && !_isPcMode) ? Visibility.Visible : Visibility.Collapsed;
-        PcStep1Panel.Visibility = (step == 1 && _isPcMode) ? Visibility.Visible : Visibility.Collapsed;
+        Step1Panel.Visibility = (step == 1 && _mode == WizardMode.Phone) ? Visibility.Visible : Visibility.Collapsed;
+        PcStep1Panel.Visibility = (step == 1 && _mode == WizardMode.PcFolders) ? Visibility.Visible : Visibility.Collapsed;
+        GoogleStep1Panel.Visibility = (step == 1 && _mode == WizardMode.GooglePhotos) ? Visibility.Visible : Visibility.Collapsed;
         Step2Panel.Visibility = step == 2 ? Visibility.Visible : Visibility.Collapsed;
         Step3Panel.Visibility = step == 3 ? Visibility.Visible : Visibility.Collapsed;
         Step4Panel.Visibility = step == 4 ? Visibility.Visible : Visibility.Collapsed;
         Step5Panel.Visibility = step == 5 ? Visibility.Visible : Visibility.Collapsed;
 
-        StepText1.Text = _isPcMode ? "1. Elegir carpetas" : "1. Conectar móvil";
+        StepText1.Text = _mode switch
+        {
+            WizardMode.PcFolders => "1. Elegir carpetas",
+            WizardMode.GooglePhotos => "1. Google Takeout",
+            _ => "1. Conectar móvil"
+        };
 
         if (step > 0)
             UpdateStepperVisuals(step);
 
         // Poll USB on Home (for live phone badge) and on Phone Step 1
-        if (step == 0 || (step == 1 && !_isPcMode))
+        if (step == 0 || (step == 1 && _mode == WizardMode.Phone))
             _pollTimer.Start();
         else
             _pollTimer.Stop();
@@ -152,7 +168,7 @@ public partial class MainWindow : Window
 
     private async void ChoosePhoneMode_Click(object sender, RoutedEventArgs e)
     {
-        _isPcMode = false;
+        _mode = WizardMode.Phone;
         _userPickedCustomDestination = false;
         _customFolderName = string.Empty;
         _lastSpokenStatus = DeviceConnectionStatus.Disconnected;
@@ -162,12 +178,192 @@ public partial class MainWindow : Window
 
     private void ChoosePcMode_Click(object sender, RoutedEventArgs e)
     {
-        _isPcMode = true;
+        _mode = WizardMode.PcFolders;
         _userPickedCustomDestination = false;
         _customFolderName = string.Empty;
         RefreshPcFoldersUi();
         ShowStep(1);
         _voice.Speak("Pulsa añadir carpeta del ordenador para elegir las carpetas que quieras organizar.");
+    }
+
+    private void ChooseGooglePhotosMode_Click(object sender, RoutedEventArgs e)
+    {
+        _mode = WizardMode.GooglePhotos;
+        _userPickedCustomDestination = false;
+        _customFolderName = string.Empty;
+        RefreshGoogleSourcesUi();
+        ShowStep(1);
+        _voice.Speak("Vamos a rescatar tus fotos de Google Fotos. Si aún no tienes los archivos zip de Google Takeout, pulsa abrir Google Takeout. Si ya los descargaste, añádelos abajo.");
+    }
+
+    // ==================== GOOGLE PHOTOS STEP 1: TAKEOUT GUIDE & PICKER ====================
+
+    private void OpenGoogleTakeout_Click(object sender, RoutedEventArgs e)
+    {
+        OpenUrl("https://takeout.google.com/settings/takeout/custom/photos");
+    }
+
+    private void AddGoogleTakeoutZips_Click(object sender, RoutedEventArgs e)
+    {
+        string downloadsDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            "Downloads");
+
+        using var dialog = new System.Windows.Forms.OpenFileDialog
+        {
+            Title = "Elige los archivos .ZIP descargados de Google Takeout",
+            Filter = "Archivos ZIP de Google Takeout (*.zip)|*.zip|Todos los archivos (*.*)|*.*",
+            Multiselect = true,
+            InitialDirectory = Directory.Exists(downloadsDir)
+                ? downloadsDir
+                : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)
+        };
+
+        if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK && dialog.FileNames.Length > 0)
+        {
+            foreach (string file in dialog.FileNames)
+            {
+                if (!_googleSources.Any(s => s.Equals(file, StringComparison.OrdinalIgnoreCase)))
+                    _googleSources.Add(file);
+            }
+            RefreshGoogleSourcesUi();
+        }
+    }
+
+    private void AddGoogleTakeoutFolder_Click(object sender, RoutedEventArgs e)
+    {
+        string downloadsDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            "Downloads");
+
+        using var dialog = new System.Windows.Forms.FolderBrowserDialog
+        {
+            Description = "Elige una carpeta de Google Takeout ya descomprimida",
+            UseDescriptionForTitle = true,
+            SelectedPath = Directory.Exists(downloadsDir)
+                ? downloadsDir
+                : Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)
+        };
+
+        if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK && !string.IsNullOrWhiteSpace(dialog.SelectedPath))
+        {
+            string chosen = dialog.SelectedPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (!_googleSources.Any(s => s.Equals(chosen, StringComparison.OrdinalIgnoreCase)))
+            {
+                _googleSources.Add(chosen);
+                RefreshGoogleSourcesUi();
+            }
+        }
+    }
+
+    private void AutoFindTakeoutZips_Click(object sender, RoutedEventArgs e)
+    {
+        string downloadsDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            "Downloads");
+
+        if (!Directory.Exists(downloadsDir))
+        {
+            System.Windows.MessageBox.Show(
+                "No hemos encontrado la carpeta Descargas.",
+                "Buscar ZIPs de Google Takeout",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        var found = Directory.GetFiles(downloadsDir, "takeout*.zip", SearchOption.TopDirectoryOnly)
+            .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (found.Count == 0)
+        {
+            System.Windows.MessageBox.Show(
+                "No hemos encontrado ningún archivo «takeout*.zip» en tu carpeta Descargas.\n\nSi los guardaste en otro sitio, pulsa «📦 Añadir archivos .ZIP de Takeout» para seleccionarlos.",
+                "Sin ZIPs en Descargas",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        int added = 0;
+        foreach (string zip in found)
+        {
+            if (!_googleSources.Any(s => s.Equals(zip, StringComparison.OrdinalIgnoreCase)))
+            {
+                _googleSources.Add(zip);
+                added++;
+            }
+        }
+
+        RefreshGoogleSourcesUi();
+        if (added > 0)
+            _voice.Speak($"Hemos encontrado y añadido {added} archivos zip de Google Takeout en tu carpeta Descargas.");
+    }
+
+    private void RemoveGoogleSource_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Button btn && btn.Tag is string source)
+        {
+            _googleSources.Remove(source);
+            RefreshGoogleSourcesUi();
+        }
+    }
+
+    private void RefreshGoogleSourcesUi()
+    {
+        bool hasSources = _googleSources.Count > 0;
+        GoogleSourcesEmptyHint.Visibility = hasSources ? Visibility.Collapsed : Visibility.Visible;
+        StartGoogleScanBtn.IsEnabled = hasSources;
+        StartGoogleScanBtn.Content = hasSources
+            ? (_googleSources.Count == 1
+                ? "🔍 Analizar 1 archivo/carpeta Takeout  →"
+                : $"🔍 Analizar {_googleSources.Count} archivos/carpetas Takeout  →")
+            : "🔍 Analizar Google Takeout  →";
+    }
+
+    private async void StartGoogleScan_Click(object sender, RoutedEventArgs e)
+    {
+        if (_googleSources.Count == 0) return;
+
+        ShowStep(2);
+        ScanningCard.Visibility = Visibility.Visible;
+        ScanResultsPanel.Visibility = Visibility.Collapsed;
+        NoPhotosFoundCard.Visibility = Visibility.Collapsed;
+        ScanStatusText.Text = "Leyendo archivos de Google Takeout y recuperando fechas reales desde los JSON...";
+        ScanWarningText.Text = "Tus archivos .zip originales no se modificarán ni borrarán.";
+
+        _scanCts?.Cancel();
+        _thumbCts?.Cancel();
+        _scanCts = new CancellationTokenSource();
+
+        _voice.Speak("Analizando tus archivos de Google Takeout y recuperando la fecha real de cada foto.");
+
+        var progress = new Progress<string>(msg => ScanStatusText.Text = msg);
+
+        try
+        {
+            _scannedCategories = await _googleScanner.ScanAsync(
+                _googleSources.ToList(),
+                _testLimit,
+                progress,
+                _scanCts.Token);
+
+            DisplayScanResults();
+
+            if (_scannedCategories.Sum(c => c.TotalCount) > 0)
+            {
+                _thumbCts = new CancellationTokenSource();
+                _ = _googleScanner.LoadPreviewThumbnailsAsync(_scannedCategories, Dispatcher, _thumbCts.Token);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            ScanningCard.Visibility = Visibility.Collapsed;
+            System.Windows.MessageBox.Show($"Error al analizar Google Takeout:\n{ex.Message}", "Aviso", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ShowStep(1);
+        }
     }
 
     private async void GoHome_Click(object sender, RoutedEventArgs e)
@@ -275,7 +471,7 @@ public partial class MainWindow : Window
     private async Task PollPhoneAsync()
     {
         if (_isDetecting) return;
-        if (_currentStep != 0 && !(_currentStep == 1 && !_isPcMode)) return;
+        if (_currentStep != 0 && !(_currentStep == 1 && _mode == WizardMode.Phone)) return;
 
         _isDetecting = true;
         try
@@ -300,7 +496,7 @@ public partial class MainWindow : Window
                 HomePhoneDetectedPill.Visibility = Visibility.Collapsed;
             }
 
-            if (_currentStep == 1 && !_isPcMode)
+            if (_currentStep == 1 && _mode == WizardMode.Phone)
             {
                 RenderPhoneState(detected);
             }
@@ -419,17 +615,23 @@ public partial class MainWindow : Window
         {
             NoPhotosFoundCard.Visibility = Visibility.Visible;
             ScanTotalHeadline.Text = "No hemos encontrado fotos ni documentos";
-            ScanTotalSubtext.Text = _isPcMode
-                ? "Comprueba que las carpetas añadidas contengan fotos, vídeos o documentos."
-                : "Asegúrate de que el móvil esté desbloqueado y en modo Transferir archivos.";
+            ScanTotalSubtext.Text = _mode switch
+            {
+                WizardMode.PcFolders => "Comprueba que las carpetas añadidas contengan fotos, vídeos o documentos.",
+                WizardMode.GooglePhotos => "Comprueba que los archivos .zip o carpetas añadidos sean una exportación de Google Fotos (Google Takeout).",
+                _ => "Asegúrate de que el móvil esté desbloqueado y en modo Transferir archivos."
+            };
             GoToStep3Btn.IsEnabled = false;
         }
         else
         {
             NoPhotosFoundCard.Visibility = Visibility.Collapsed;
-            ScanTotalHeadline.Text = _isPcMode
-                ? $"¡Hemos encontrado {totalFiles:N0} archivos en tus carpetas! ({DetectedPhoneInfo.FormatBytes(totalBytes)})"
-                : $"¡Hemos encontrado {totalFiles:N0} archivos en tu móvil! ({DetectedPhoneInfo.FormatBytes(totalBytes)})";
+            ScanTotalHeadline.Text = _mode switch
+            {
+                WizardMode.PcFolders => $"¡Hemos encontrado {totalFiles:N0} archivos en tus carpetas! ({DetectedPhoneInfo.FormatBytes(totalBytes)})",
+                WizardMode.GooglePhotos => $"¡Hemos encontrado {totalFiles:N0} recuerdos en tu Google Takeout! ({DetectedPhoneInfo.FormatBytes(totalBytes)})",
+                _ => $"¡Hemos encontrado {totalFiles:N0} archivos en tu móvil! ({DetectedPhoneInfo.FormatBytes(totalBytes)})"
+            };
 
             if (_testLimit > 0)
             {
@@ -474,7 +676,12 @@ public partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(_customFolderName))
             return _customFolderName;
 
-        return _isPcMode ? "Fotos Organizadas" : _currentPhone.GetSuggestedFolderName();
+        return _mode switch
+        {
+            WizardMode.PcFolders => "Fotos Organizadas",
+            WizardMode.GooglePhotos => "Copia - Google Fotos",
+            _ => _currentPhone.GetSuggestedFolderName()
+        };
     }
 
     private void GoToStep3_Click(object sender, RoutedEventArgs e)
@@ -633,9 +840,12 @@ public partial class MainWindow : Window
 
         StartCopyBtn.Content = _testLimit > 0
             ? $"🧪 Guardar {count:N0} archivos (Prueba)  →"
-            : (_isPcMode
-                ? $"🗂️ Organizar {count:N0} archivos ahora  →"
-                : $"💾 Guardar {count:N0} fotos y vídeos ahora  →");
+            : _mode switch
+            {
+                WizardMode.PcFolders => $"🗂️ Organizar {count:N0} archivos ahora  →",
+                WizardMode.GooglePhotos => $"☁️ Rescatar {count:N0} recuerdos ahora  →",
+                _ => $"💾 Guardar {count:N0} fotos y vídeos ahora  →"
+            };
     }
 
     private void BackToStep2_Click(object sender, RoutedEventArgs e)
@@ -647,11 +857,15 @@ public partial class MainWindow : Window
 
     private async void StartCopy_Click(object sender, RoutedEventArgs e)
     {
-        // Safety check in PC mode: destination cannot be inside one of the source folders
-        if (_isPcMode)
+        // Safety check in PC / Google Takeout folder mode: destination cannot be inside one of the source folders
+        if (_mode == WizardMode.PcFolders || _mode == WizardMode.GooglePhotos)
         {
+            var folderSources = _mode == WizardMode.PcFolders
+                ? _pcSourceFolders.AsEnumerable()
+                : _googleSources.Where(Directory.Exists);
+
             string destFull = Path.GetFullPath(_selectedDestination).TrimEnd('\\') + "\\";
-            foreach (string src in _pcSourceFolders)
+            foreach (string src in folderSources)
             {
                 string srcFull = Path.GetFullPath(src).TrimEnd('\\') + "\\";
                 if (destFull.StartsWith(srcFull, StringComparison.OrdinalIgnoreCase))
@@ -669,18 +883,29 @@ public partial class MainWindow : Window
         ShowStep(4);
         CopyProgressBar.Value = 0;
         CopyPercentText.Text = "0%";
-        CopyStatusText.Text = _isPcMode ? "Iniciando organización y corrección de fechas..." : "Iniciando copia segura...";
+        CopyStatusText.Text = _mode switch
+        {
+            WizardMode.PcFolders => "Iniciando organización y corrección de fechas...",
+            WizardMode.GooglePhotos => "Extrayendo Google Takeout, restaurando fechas reales y limpiando duplicados...",
+            _ => "Iniciando copia segura..."
+        };
         CopyCategoryText.Text = string.Empty;
-        CopyWarningText.Text = _isPcMode
-            ? "✨ Organizando tus carpetas, corrigiendo fechas reales y limpiando duplicados..."
-            : "⚠️  Por favor, NO desconectes el cable del móvil hasta que termine.";
+        CopyWarningText.Text = _mode switch
+        {
+            WizardMode.PcFolders => "✨ Organizando tus carpetas, corrigiendo fechas reales y limpiando duplicados...",
+            WizardMode.GooglePhotos => "☁️ Rescatando tus recuerdos de Google Fotos, restaurando fechas reales y quitando duplicados...",
+            _ => "⚠️  Por favor, NO desconectes el cable del móvil hasta que termine."
+        };
 
         _copyCts?.Cancel();
         _copyCts = new CancellationTokenSource();
 
-        _voice.Speak(_isPcMode
-            ? "Estamos organizando tus carpetas y corrigiendo las fechas reales de tus fotos."
-            : "Estamos guardando tus fotos en el ordenador. Por favor, no desconectes el cable hasta que termine.");
+        _voice.Speak(_mode switch
+        {
+            WizardMode.PcFolders => "Estamos organizando tus carpetas y corrigiendo las fechas reales de tus fotos.",
+            WizardMode.GooglePhotos => "Estamos rescatando tus fotos de Google Fotos, restaurando sus fechas reales y quitando duplicados.",
+            _ => "Estamos guardando tus fotos en el ordenador. Por favor, no desconectes el cable hasta que termine."
+        });
 
         var progress = new Progress<BackupProgress>(p =>
         {
@@ -700,20 +925,28 @@ public partial class MainWindow : Window
 
         try
         {
-            _lastBackupResult = _isPcMode
-                ? await _backupService.OrganizeLocalFoldersAsync(
+            _lastBackupResult = _mode switch
+            {
+                WizardMode.PcFolders => await _backupService.OrganizeLocalFoldersAsync(
                     _scannedCategories,
                     _selectedDestination,
                     backupOptions,
                     progress,
-                    _copyCts.Token)
-                : await _backupService.CopySelectedAsync(
+                    _copyCts.Token),
+                WizardMode.GooglePhotos => await _backupService.ExtractAndOrganizeTakeoutAsync(
+                    _scannedCategories,
+                    _selectedDestination,
+                    backupOptions,
+                    progress,
+                    _copyCts.Token),
+                _ => await _backupService.CopySelectedAsync(
                     _currentPhone.DeviceId,
                     _scannedCategories,
                     _selectedDestination,
                     backupOptions,
                     progress,
-                    _copyCts.Token);
+                    _copyCts.Token)
+            };
 
             ShowFinishScreen(_lastBackupResult);
         }
@@ -750,9 +983,12 @@ public partial class MainWindow : Window
         }
         else if (totalSafe > 0)
         {
-            FinishHeadlineText.Text = _isPcMode
-                ? "¡Tus carpetas ya están perfectamente organizadas!"
-                : "¡Tus fotos ya están a salvo en el ordenador!";
+            FinishHeadlineText.Text = _mode switch
+            {
+                WizardMode.PcFolders => "¡Tus carpetas ya están perfectamente organizadas!",
+                WizardMode.GooglePhotos => "¡Tus fotos de Google Fotos ya están a salvo en el PC!",
+                _ => "¡Tus fotos ya están a salvo en el ordenador!"
+            };
         }
         else
         {
@@ -780,14 +1016,22 @@ public partial class MainWindow : Window
             ? Visibility.Visible
             : Visibility.Collapsed;
 
-        if (_isPcMode)
+        if (_mode == WizardMode.PcFolders)
         {
             SafeDeleteCard.Visibility = Visibility.Collapsed;
+            GoogleCloudCleanupCard.Visibility = Visibility.Collapsed;
             PcOriginalsSafeCard.Visibility = Visibility.Visible;
+        }
+        else if (_mode == WizardMode.GooglePhotos)
+        {
+            SafeDeleteCard.Visibility = Visibility.Collapsed;
+            PcOriginalsSafeCard.Visibility = Visibility.Collapsed;
+            GoogleCloudCleanupCard.Visibility = Visibility.Visible;
         }
         else if (totalSafe > 0)
         {
             PcOriginalsSafeCard.Visibility = Visibility.Collapsed;
+            GoogleCloudCleanupCard.Visibility = Visibility.Collapsed;
             SafeDeleteCard.Visibility = Visibility.Visible;
             string testNote = _testLimit > 0
                 ? $" (En modo prueba, solo se borrarían estas {totalSafe} fotos ya comprobadas, nunca el resto de tu móvil)."
@@ -799,10 +1043,41 @@ public partial class MainWindow : Window
         else
         {
             PcOriginalsSafeCard.Visibility = Visibility.Collapsed;
+            GoogleCloudCleanupCard.Visibility = Visibility.Collapsed;
             SafeDeleteCard.Visibility = Visibility.Collapsed;
         }
 
-        _voice.Speak($"¡Listo! Tus {totalSafe} archivos ya están guardados y ordenados en tu ordenador.");
+        _voice.Speak(_mode == WizardMode.GooglePhotos
+            ? $"¡Listo! Tus {totalSafe} recuerdos de Google Fotos ya están guardados y ordenados en tu ordenador. Ahora sigue los tres pasos de abajo para desactivar la copia en el móvil y liberar los 15 gigas de Google."
+            : $"¡Listo! Tus {totalSafe} archivos ya están guardados y ordenados en tu ordenador.");
+    }
+
+    private void OpenGooglePhotosWeb_Click(object sender, RoutedEventArgs e)
+    {
+        OpenUrl("https://photos.google.com/");
+    }
+
+    private void OpenGooglePhotosTrash_Click(object sender, RoutedEventArgs e)
+    {
+        OpenUrl("https://photos.google.com/trash");
+    }
+
+    private void OpenGoogleOneStorage_Click(object sender, RoutedEventArgs e)
+    {
+        OpenUrl("https://one.google.com/storage/management");
+    }
+
+    private static void OpenUrl(string url)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = url,
+                UseShellExecute = true
+            });
+        }
+        catch { }
     }
 
     private void OpenDestinationFolder_Click(object sender, RoutedEventArgs e)

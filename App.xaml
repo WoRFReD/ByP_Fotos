@@ -16,6 +16,8 @@
         <SolidColorBrush x:Key="AccentBlueHover" Color="#1D4ED8" />
         <SolidColorBrush x:Key="AccentGreen" Color="#16A34A" />
         <SolidColorBrush x:Key="AccentGreenHover" Color="#15803D" />
+        <SolidColorBrush x:Key="AccentOrange" Color="#EA580C" />
+        <SolidColorBrush x:Key="AccentOrangeHover" Color="#C2410C" />
         <SolidColorBrush x:Key="AccentAmberBg" Color="#FFFBEB" />
         <SolidColorBrush x:Key="AccentAmberBorder" Color="#F59E0B" />
         <SolidColorBrush x:Key="AccentAmberText" Color="#92400E" />
@@ -63,6 +65,29 @@
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Bd" Property="Background" Value="{StaticResource AccentBlueHover}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Background" Value="#94A3B8" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Primary Orange Button (Google Photos Rescue) -->
+        <Style x:Key="PrimaryOrangeButton" TargetType="Button" BasedOn="{StaticResource PrimaryGreenButton}">
+            <Setter Property="Background" Value="{StaticResource AccentOrange}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                                CornerRadius="12" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource AccentOrangeHover}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="Bd" Property="Background" Value="#94A3B8" />

@@ -19,6 +19,11 @@ Asistente sencillo, moderno y pensado para **cualquier persona (incluidas person
 * **Estructura limpia:** `Año \ Categoría \ Mes \ Videos` (por ejemplo `2026\01_Camara\11 - Noviembre\Videos`).
 * **Corrección automática de fechas de Windows:** lee la fecha real EXIF de captura (o fecha del nombre del archivo) y corrige las fechas de creación y modificación en Windows.
 
+### ☁️ Modo 3: Rescatar Google Fotos (Nube 15 GB llena)
+* **Acceso directo a Google Takeout (solo Google Fotos):** guía visual en 3 pasos para descargar tu biblioteca sin perder calidad.
+* **Lectura directa de `.zip` y `.json`:** lee los archivos `.zip` de Google Takeout sin descomprimirlos a mano, empareja cada foto/vídeo con su `.json` (`.json` y `.supplemental-metadata.json`), restaura la **fecha real** y elimina duplicados entre álbumes y carpetas anuales.
+* **Guía segura para liberar los 15 GB:** paso a paso al terminar para desactivar la copia en el móvil, vaciar Google Fotos y su Papelera, y revisar Google One (WhatsApp en Drive / Gmail).
+
 ### 🧹 Limpieza inteligente y Accesibilidad
 * **Eliminación de duplicados exactos (SHA-256) y visuales (dHash):** si una foto está en Cámara y en WhatsApp, conserva automáticamente la de mayor calidad.
 * **Filtro instantáneo de GIFs y stickers** de WhatsApp.

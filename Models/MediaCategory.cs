@@ -18,9 +18,11 @@ public enum MediaCategoryType
 public class MediaItemInfo
 {
     public string RemotePath { get; set; } = string.Empty;
+    public string? ZipArchivePath { get; set; }
     public string FileName { get; set; } = string.Empty;
     public ulong SizeBytes { get; set; }
     public DateTime DateTaken { get; set; }
+    public bool HasVerifiedTakeoutDate { get; set; }
     public bool IsVideo { get; set; }
     public bool IsDocument { get; set; }
     public MediaCategoryType Category { get; set; }

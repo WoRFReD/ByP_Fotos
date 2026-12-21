@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using AsistenteFotosAndroid.Models;
 using MediaDevices;
 
@@ -485,6 +486,245 @@ public class BackupService
                 CompletedCount = completed,
                 TotalCount = total,
                 StatusMessage = result.WasCancelled ? "Organización detenida por el usuario." : "¡Organización completada!"
+            });
+
+            return result;
+        }, ct);
+    }
+
+    /// <summary>
+    /// Extracts (directly from Google Takeout ZIPs or extracted folders), restores real JSON/EXIF dates,
+    /// deduplicates (SHA-256 + visual dHash), filters memes/GIFs, and organizes cleanly into destinationRoot.
+    /// </summary>
+    public Task<BackupResult> ExtractAndOrganizeTakeoutAsync(
+        List<MediaCategoryGroup> selectedCategories,
+        string destinationRoot,
+        BackupOptions options,
+        IProgress<BackupProgress>? progress,
+        CancellationToken ct)
+    {
+        return Task.Run(async () =>
+        {
+            var result = new BackupResult
+            {
+                DestinationRoot = destinationRoot,
+                MemesReviewFolder = Path.Combine(destinationRoot, MemesReviewFolderName)
+            };
+
+            var workList = selectedCategories
+                .Where(c => c.IsSelected)
+                .OrderBy(c => c.CategoryType)
+                .SelectMany(c => c.ItemsToCopy.Select(item => (Category: c, Item: item)))
+                .ToList();
+
+            int total = workList.Count;
+            if (total == 0)
+                return result;
+
+            Directory.CreateDirectory(destinationRoot);
+            string tempDir = Path.Combine(destinationRoot, ".byp_takeout_tmp");
+            Directory.CreateDirectory(tempDir);
+
+            var analyzer = new SmartMediaAnalyzer();
+            var seenSha256 = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var seenDHashes = new List<(ulong Hash, string LocalPath)>();
+            var openArchives = new Dictionary<string, ZipArchive>(StringComparer.OrdinalIgnoreCase);
+
+            int completed = 0;
+            try
+            {
+                foreach (var (category, item) in workList)
+                {
+                    if (ct.IsCancellationRequested)
+                    {
+                        result.WasCancelled = true;
+                        break;
+                    }
+
+                    progress?.Report(new BackupProgress
+                    {
+                        CompletedCount = completed,
+                        TotalCount = total,
+                        CurrentFileName = item.FileName,
+                        CurrentCategoryTitle = category.Title,
+                        StatusMessage = $"Rescatando {completed + 1} de {total}: {item.FileName}"
+                    });
+
+                    string? tempExtractedPath = null;
+                    try
+                    {
+                        // 1. Instant filter: GIFs & stickers
+                        if (options.SkipWhatsAppGifsAndStickers && SmartMediaAnalyzer.IsGifOrSticker(item))
+                        {
+                            result.SkippedGifsStickersCount++;
+                            completed++;
+                            continue;
+                        }
+
+                        string workingPath;
+                        bool isFromZip = !string.IsNullOrEmpty(item.ZipArchivePath);
+
+                        if (isFromZip)
+                        {
+                            if (!openArchives.TryGetValue(item.ZipArchivePath!, out var archive))
+                            {
+                                archive = ZipFile.OpenRead(item.ZipArchivePath!);
+                                openArchives[item.ZipArchivePath!] = archive;
+                            }
+
+                            var entry = archive.GetEntry(item.RemotePath);
+                            if (entry == null)
+                            {
+                                result.FailedCount++;
+                                completed++;
+                                continue;
+                            }
+
+                            string safeExt = Path.GetExtension(item.FileName);
+                            tempExtractedPath = Path.Combine(tempDir, $"{Guid.NewGuid():N}{safeExt}");
+                            entry.ExtractToFile(tempExtractedPath, overwrite: true);
+                            workingPath = tempExtractedPath;
+                        }
+                        else
+                        {
+                            if (!File.Exists(item.RemotePath))
+                            {
+                                result.FailedCount++;
+                                completed++;
+                                continue;
+                            }
+                            workingPath = item.RemotePath;
+                        }
+
+                        // If no Google Takeout JSON timestamp was found, try reading EXIF from the extracted image
+                        DateTime effectiveDate = item.DateTaken;
+                        if (!item.HasVerifiedTakeoutDate && !item.IsVideo && !item.IsDocument)
+                        {
+                            DateTime? exifDate = SmartMediaAnalyzer.TryReadExifDateTaken(workingPath);
+                            if (exifDate.HasValue)
+                                effectiveDate = exifDate.Value;
+                        }
+
+                        item.DateTaken = effectiveDate;
+
+                        string normalDir = BuildTargetDirectory(destinationRoot, item, options.SeparateVideosSubfolder);
+                        string safeName = SanitizeFileName(item.FileName);
+                        string normalPath = Path.Combine(normalDir, safeName);
+                        string memeCandidatePath = Path.Combine(result.MemesReviewFolder, safeName);
+
+                        // 2. Already saved in destination before?
+                        string? existingMatch = FindExistingMatch(normalPath, memeCandidatePath, item.SizeBytes);
+                        if (existingMatch != null)
+                        {
+                            if (options.SkipDuplicates)
+                                RegisterKnownFile(existingMatch, item, seenSha256, seenDHashes);
+
+                            if (tempExtractedPath != null) SafeDeleteFile(tempExtractedPath);
+                            result.SkippedAlreadySavedCount++;
+                            result.VerifiedItems.Add(new VerifiedCopiedItem { SourceItem = item, LocalPath = existingMatch });
+                            completed++;
+                            continue;
+                        }
+
+                        // 3. Deduplication (eliminates Takeout album duplicates + cross-ZIP duplicates!)
+                        string? sha = null;
+                        ulong? dHash = null;
+
+                        if (options.SkipDuplicates)
+                        {
+                            sha = SmartMediaAnalyzer.ComputeSha256(workingPath);
+                            if (seenSha256.TryGetValue(sha, out string? existingExact))
+                            {
+                                if (tempExtractedPath != null) SafeDeleteFile(tempExtractedPath);
+                                result.SkippedDuplicatesCount++;
+                                result.VerifiedItems.Add(new VerifiedCopiedItem { SourceItem = item, LocalPath = existingExact });
+                                completed++;
+                                continue;
+                            }
+
+                            if (!item.IsVideo && !item.IsDocument && SmartMediaAnalyzer.CanAnalyzeImage(workingPath))
+                            {
+                                dHash = SmartMediaAnalyzer.ComputeDHash(workingPath);
+                                if (dHash.HasValue)
+                                {
+                                    string? visualMatch = FindVisualDuplicate(dHash.Value, seenDHashes);
+                                    if (visualMatch != null)
+                                    {
+                                        if (tempExtractedPath != null) SafeDeleteFile(tempExtractedPath);
+                                        result.SkippedDuplicatesCount++;
+                                        result.VerifiedItems.Add(new VerifiedCopiedItem { SourceItem = item, LocalPath = visualMatch });
+                                        completed++;
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+
+                        // 4. WhatsApp Meme / "Buenos días" check
+                        bool isMeme = false;
+                        if (options.SeparateWhatsAppMemes &&
+                            item.Category == MediaCategoryType.WhatsApp &&
+                            !item.IsVideo && !item.IsDocument)
+                        {
+                            isMeme = await analyzer.IsLikelyWhatsAppMemeAsync(workingPath);
+                        }
+
+                        string finalDir = isMeme ? result.MemesReviewFolder : normalDir;
+                        Directory.CreateDirectory(finalDir);
+                        string finalPath = Path.Combine(finalDir, safeName);
+                        if (File.Exists(finalPath))
+                            finalPath = GetUniqueFilePath(finalDir, safeName);
+
+                        // 5. Move from temp staging (if ZIP) or Copy (if extracted folder) + apply REAL timestamp
+                        if (tempExtractedPath != null)
+                        {
+                            File.Move(tempExtractedPath, finalPath, overwrite: false);
+                            tempExtractedPath = null;
+                        }
+                        else
+                        {
+                            File.Copy(workingPath, finalPath, overwrite: false);
+                        }
+
+                        ApplyRealTimestamps(finalPath, effectiveDate);
+
+                        if (options.SkipDuplicates)
+                        {
+                            if (sha != null) seenSha256[sha] = finalPath;
+                            if (dHash.HasValue) seenDHashes.Add((dHash.Value, finalPath));
+                        }
+
+                        if (isMeme)
+                            result.SeparatedMemesCount++;
+
+                        result.CopiedCount++;
+                        result.CopiedBytes += item.SizeBytes;
+                        result.VerifiedItems.Add(new VerifiedCopiedItem { SourceItem = item, LocalPath = finalPath });
+                    }
+                    catch (Exception ex)
+                    {
+                        if (tempExtractedPath != null) SafeDeleteFile(tempExtractedPath);
+                        result.FailedCount++;
+                        result.Errors.Add($"{item.FileName}: {ex.Message}");
+                    }
+
+                    completed++;
+                }
+            }
+            finally
+            {
+                foreach (var archive in openArchives.Values)
+                {
+                    try { archive.Dispose(); } catch { }
+                }
+                try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
+            }
+
+            progress?.Report(new BackupProgress
+            {
+                CompletedCount = completed,
+                TotalCount = total,
+                StatusMessage = result.WasCancelled ? "Rescate detenido por el usuario." : "¡Rescate de Google Fotos completado!"
             });
 
             return result;
