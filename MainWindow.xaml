@@ -1,7 +1,7 @@
 <Window x:Class="AsistenteFotosAndroid.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="B&amp;P — Backup SmartPhone &amp; Ordena tus Fotos en PC v1.11"
+        Title="B&amp;P — Backup SmartPhone &amp; Ordena tus Fotos en PC v1.20"
         Icon="pack://application:,,,/Assets/app.ico"
         Width="940" Height="780"
         MinWidth="820" MinHeight="660"
@@ -37,7 +37,7 @@
                                     ToolTip="Pulsa para comprobar si hay una nueva versión (OTA)">
                                 <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="8" Padding="8,2">
                                     <StackPanel Orientation="Horizontal">
-                                        <TextBlock x:Name="VersionBadgeText" Text="v1.11" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentBlue}" />
+                                        <TextBlock x:Name="VersionBadgeText" Text="v1.20" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentBlue}" />
                                         <TextBlock Text=" 🔄" FontSize="11" Foreground="{StaticResource AccentBlue}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Border>
@@ -48,6 +48,11 @@
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- Pause & Resume Later Button (visible inside All-in-One wizard) -->
+                    <Button x:Name="PauseSaveHeaderBtn" Content="⏸️ Seguir mañana" Style="{StaticResource SecondaryButton}"
+                            Padding="12,7" FontSize="13.5" Margin="0,0,8,0" Visibility="Collapsed" Click="PauseAndSaveSession_Click"
+                            ToolTip="Guarda exactamente por dónde vas para continuar otro día" />
+
                     <!-- Home Back Button (visible inside Phone or PC wizards) -->
                     <Button x:Name="BackHomeHeaderBtn" Content="← Inicio" Style="{StaticResource SecondaryButton}"
                             Padding="12,7" FontSize="14" Margin="0,0,10,0" Visibility="Collapsed" Click="GoHome_Click" />
@@ -110,85 +115,100 @@
             </Grid>
         </Border>
 
-        <!-- ==================== STEPPER BAR ==================== -->
-        <Border x:Name="StepperBar" Grid.Row="2" Background="#F8FAFC" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="0,0,0,1" Padding="24,10" Visibility="Collapsed">
-            <UniformGrid Rows="1" Columns="5">
-                <Border x:Name="StepPill1" CornerRadius="10" Padding="10,7" Margin="4,0" Background="#EFF6FF">
-                    <TextBlock x:Name="StepText1" Text="1. Conectar móvil" FontSize="14" FontWeight="Bold" Foreground="{StaticResource AccentBlue}" HorizontalAlignment="Center" />
-                </Border>
-                <Border x:Name="StepPill2" CornerRadius="10" Padding="10,7" Margin="4,0" Background="Transparent">
-                    <TextBlock x:Name="StepText2" Text="2. Elegir fotos" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}" HorizontalAlignment="Center" />
-                </Border>
-                <Border x:Name="StepPill3" CornerRadius="10" Padding="10,7" Margin="4,0" Background="Transparent">
-                    <TextBlock x:Name="StepText3" Text="3. Dónde guardar" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}" HorizontalAlignment="Center" />
-                </Border>
-                <Border x:Name="StepPill4" CornerRadius="10" Padding="10,7" Margin="4,0" Background="Transparent">
-                    <TextBlock x:Name="StepText4" Text="4. Copiando" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}" HorizontalAlignment="Center" />
-                </Border>
-                <Border x:Name="StepPill5" CornerRadius="10" Padding="10,7" Margin="4,0" Background="Transparent">
-                    <TextBlock x:Name="StepText5" Text="5. ¡Listo!" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}" HorizontalAlignment="Center" />
-                </Border>
-            </UniformGrid>
-        </Border>
+        <!-- ==================== STEPPER BAR + ALL-IN-ONE MISSION BAR ==================== -->
+        <StackPanel Grid.Row="2">
+            <!-- All-in-One Mission Progress Bar -->
+            <Border x:Name="AllInOneBar" Background="#F5F3FF" BorderBrush="#DDD6FE" BorderThickness="0,0,0,1" Padding="24,8" Visibility="Collapsed">
+                <UniformGrid Rows="1" Columns="5">
+                    <Border x:Name="MissionPill0" CornerRadius="8" Padding="8,5" Margin="3,0" Background="#EDE9FE">
+                        <TextBlock x:Name="MissionText0" Text="🎯 Destino" FontSize="13" FontWeight="Bold" Foreground="{StaticResource AccentPurple}" HorizontalAlignment="Center" />
+                    </Border>
+                    <Border x:Name="MissionPill1" CornerRadius="8" Padding="8,5" Margin="3,0" Background="Transparent">
+                        <TextBlock x:Name="MissionText1" Text="1. 📱 Móvil" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}" HorizontalAlignment="Center" />
+                    </Border>
+                    <Border x:Name="MissionPill2" CornerRadius="8" Padding="8,5" Margin="3,0" Background="Transparent">
+                        <TextBlock x:Name="MissionText2" Text="2. ☁️ Google 15GB" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}" HorizontalAlignment="Center" />
+                    </Border>
+                    <Border x:Name="MissionPill3" CornerRadius="8" Padding="8,5" Margin="3,0" Background="Transparent">
+                        <TextBlock x:Name="MissionText3" Text="3. 💻 PC y Discos" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}" HorizontalAlignment="Center" />
+                    </Border>
+                    <Border x:Name="MissionPill4" CornerRadius="8" Padding="8,5" Margin="3,0" Background="Transparent">
+                        <TextBlock x:Name="MissionText4" Text="🏆 Resumen" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}" HorizontalAlignment="Center" />
+                    </Border>
+                </UniformGrid>
+            </Border>
+
+            <!-- Resume Verification Toast Banner -->
+            <Border x:Name="ResumeVerificationBanner" Background="#F0FDF4" BorderBrush="#86EFAC" BorderThickness="0,0,0,1" Padding="24,8" Visibility="Collapsed">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="ResumeVerificationText" Text="" FontSize="13.5" FontWeight="SemiBold" Foreground="#166534" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Content="✕" Style="{StaticResource SecondaryButton}" Padding="8,3" FontSize="12" Margin="10,0,0,0" Click="DismissResumeToast_Click" />
+                </Grid>
+            </Border>
+
+            <Border x:Name="StepperBar" Background="#F8FAFC" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="0,0,0,1" Padding="24,10" Visibility="Collapsed">
+                <UniformGrid Rows="1" Columns="5">
+                    <Border x:Name="StepPill1" CornerRadius="10" Padding="10,7" Margin="4,0" Background="#EFF6FF">
+                        <TextBlock x:Name="StepText1" Text="1. Conectar móvil" FontSize="14" FontWeight="Bold" Foreground="{StaticResource AccentBlue}" HorizontalAlignment="Center" />
+                    </Border>
+                    <Border x:Name="StepPill2" CornerRadius="10" Padding="10,7" Margin="4,0" Background="Transparent">
+                        <TextBlock x:Name="StepText2" Text="2. Elegir fotos" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}" HorizontalAlignment="Center" />
+                    </Border>
+                    <Border x:Name="StepPill3" CornerRadius="10" Padding="10,7" Margin="4,0" Background="Transparent">
+                        <TextBlock x:Name="StepText3" Text="3. Dónde guardar" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}" HorizontalAlignment="Center" />
+                    </Border>
+                    <Border x:Name="StepPill4" CornerRadius="10" Padding="10,7" Margin="4,0" Background="Transparent">
+                        <TextBlock x:Name="StepText4" Text="4. Copiando" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}" HorizontalAlignment="Center" />
+                    </Border>
+                    <Border x:Name="StepPill5" CornerRadius="10" Padding="10,7" Margin="4,0" Background="Transparent">
+                        <TextBlock x:Name="StepText5" Text="5. ¡Listo!" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}" HorizontalAlignment="Center" />
+                    </Border>
+                </UniformGrid>
+            </Border>
+        </StackPanel>
 
         <!-- ==================== MAIN WIZARD CONTENT ==================== -->
         <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" Padding="28,22">
             <Grid MaxWidth="840" HorizontalAlignment="Stretch">
 
                 <!-- ==================== STEP 0: HOME / MODE SELECTOR ==================== -->
-                <StackPanel x:Name="HomePanel" Visibility="Visible" VerticalAlignment="Center" Margin="0,4,0,0">
-                    <TextBlock Text="¿Qué te gustaría hacer hoy?" FontSize="27" FontWeight="Bold"
+                <StackPanel x:Name="HomePanel" Visibility="Visible" VerticalAlignment="Center" Margin="0,2,0,0">
+
+                    <!-- RESUME SAVED SESSION BANNER (appears automatically if closed/paused mid-rescue) -->
+                    <Border x:Name="ResumeSessionBanner" Style="{StaticResource CardBorder}" Visibility="Collapsed"
+                            Background="#ECFDF5" BorderBrush="#34D399" BorderThickness="2" Padding="20,16" Margin="0,0,0,16">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="⏸️" FontSize="38" VerticalAlignment="Center" Margin="0,0,14,0" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock x:Name="ResumeSessionTitleText" Text="Tienes un proceso guardado a medias" FontSize="18" FontWeight="Bold" Foreground="#065F46" />
+                                <TextBlock x:Name="ResumeSessionDetailsText" Text="" FontSize="13.5" Foreground="#047857" TextWrapping="Wrap" Margin="0,3,0,0" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Content="▶️ Continuar donde lo dejé" Style="{StaticResource PrimaryGreenButton}"
+                                        FontSize="15" Padding="16,10" Margin="0,0,8,0" Click="ResumeSavedSession_Click" />
+                                <Button Content="🗑️ Empezar de cero" Style="{StaticResource SecondaryButton}"
+                                        FontSize="13.5" Padding="12,10" Click="DiscardSavedSession_Click" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <TextBlock Text="¿Qué te gustaría hacer hoy?" FontSize="26" FontWeight="Bold"
                                Foreground="{StaticResource TextPrimary}" TextAlignment="Center" />
-                    <TextBlock Text="Elige una de estas opciones. Te iremos guiando paso a paso:" FontSize="16"
-                               Foreground="{StaticResource TextSecondary}" TextAlignment="Center" Margin="0,5,0,20" />
+                    <TextBlock Text="Si tienes todo mezclado (móvil, Google 15 GB, PC y disco externo), usa el Rescate Completo:" FontSize="15"
+                               Foreground="{StaticResource TextSecondary}" TextAlignment="Center" Margin="0,4,0,16" />
 
-                    <UniformGrid Rows="1" Columns="2">
-                        <!-- Card 1: Phone Mode -->
-                        <Border Style="{StaticResource CardBorder}" Margin="0,0,10,0" Padding="22,22" BorderBrush="#BBF7D0" BorderThickness="1.5">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="*" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
-                                <StackPanel HorizontalAlignment="Center">
-                                    <TextBlock Text="📱" FontSize="48" HorizontalAlignment="Center" Margin="0,0,0,8" />
-                                    <TextBlock Text="Copiar desde mi móvil Android" FontSize="20" FontWeight="Bold"
-                                               Foreground="{StaticResource TextPrimary}" TextAlignment="Center" TextWrapping="Wrap" />
-                                    <TextBlock Text="Conecta tu móvil con el cable USB para guardar tus fotos, vídeos y documentos ordenados en el ordenador y liberar espacio."
-                                               FontSize="14.5" Foreground="{StaticResource TextSecondary}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,8,0,14" />
-                                    <Border x:Name="HomePhoneDetectedPill" Visibility="Collapsed"
-                                            Background="#F0FDF4" BorderBrush="#86EFAC" BorderThickness="1" CornerRadius="10" Padding="10,5" Margin="0,0,0,12" HorizontalAlignment="Center">
-                                        <TextBlock x:Name="HomePhoneDetectedText" Text="✅ Móvil detectado" FontSize="13" FontWeight="Bold" Foreground="#166534" />
-                                    </Border>
-                                </StackPanel>
-                                <Button Grid.Row="1" Content="Empezar con mi móvil  →" Style="{StaticResource PrimaryGreenButton}"
-                                        FontSize="16" Padding="20,12" Click="ChoosePhoneMode_Click" />
-                            </Grid>
-                        </Border>
-
-                        <!-- Card 2: PC Folders Organizer Mode -->
-                        <Border Style="{StaticResource CardBorder}" Margin="10,0,0,0" Padding="22,22" BorderBrush="#BFDBFE" BorderThickness="1.5">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="*" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
-                                <StackPanel HorizontalAlignment="Center">
-                                    <TextBlock Text="🗂️" FontSize="48" HorizontalAlignment="Center" Margin="0,0,0,8" />
-                                    <TextBlock Text="Organizar fotos ya guardadas en el PC" FontSize="20" FontWeight="Bold"
-                                               Foreground="{StaticResource TextPrimary}" TextAlignment="Center" TextWrapping="Wrap" />
-                                    <TextBlock Text="Añade carpetas antiguas de tu ordenador para unirlas, ordenarlas por Año / Categoría / Mes, corregir su fecha real, quitar duplicados y apartar memes."
-                                               FontSize="14.5" Foreground="{StaticResource TextSecondary}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,8,0,14" />
-                                </StackPanel>
-                                <Button Grid.Row="1" Content="Organizar carpetas del PC  →" Style="{StaticResource PrimaryBlueButton}"
-                                        FontSize="16" Padding="20,12" Click="ChoosePcMode_Click" />
-                            </Grid>
-                        </Border>
-                    </UniformGrid>
-
-                    <!-- Card 3: Featured Google Photos (15 GB Cloud Rescue) Mode -->
-                    <Border Style="{StaticResource CardBorder}" Margin="0,16,0,0" Padding="24,20"
-                            Background="#FFF7ED" BorderBrush="#FDBA74" BorderThickness="1.5">
+                    <!-- HERO CARD: ALL-IN-ONE COMPLETE RESCUE -->
+                    <Border Style="{StaticResource CardBorder}" Margin="0,0,0,14" Padding="22,18"
+                            Background="#F5F3FF" BorderBrush="#C4B5FD" BorderThickness="2">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
@@ -196,24 +216,155 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <TextBlock Text="☁️" FontSize="48" VerticalAlignment="Center" Margin="0,0,18,0" />
+                            <TextBlock Text="✨" FontSize="46" VerticalAlignment="Center" Margin="0,0,16,0" />
 
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                                    <TextBlock Text="Rescatar Google Fotos (Nube 15 GB llena)" FontSize="20" FontWeight="Bold"
-                                               Foreground="#9A3412" VerticalAlignment="Center" />
-                                    <Border Background="#FFEDD5" BorderBrush="#FB923C" BorderThickness="1" CornerRadius="8" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock Text="NUEVO" FontSize="11" FontWeight="Bold" Foreground="#C2410C" />
+                                    <TextBlock Text="Rescate Completo (Todo en Uno)" FontSize="21" FontWeight="Bold"
+                                               Foreground="#4C1D95" VerticalAlignment="Center" />
+                                    <Border Background="#EDE9FE" BorderBrush="#A78BFA" BorderThickness="1" CornerRadius="8" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock Text="PAUSA Y SIGUE MAÑANA" FontSize="11" FontWeight="Bold" Foreground="#5B21B6" />
                                     </Border>
                                 </StackPanel>
-                                <TextBlock Text="¿Google te avisa de que los 15 GB están llenos? Saca tus fotos con Google Takeout, recupera sus fechas reales desde los archivos .json, elimina duplicados y sigue la guía segura para vaciar la nube."
-                                           FontSize="14.5" Foreground="#7C2D12" TextWrapping="Wrap" />
+                                <TextBlock Text="Une en un solo sitio y sin duplicados tus fotos del Móvil Android + Google Fotos (15 GB) + Portátil y Discos Externos. Te guiamos misión a misión y puedes cerrar y continuar otro día."
+                                           FontSize="14" Foreground="#5B21B6" TextWrapping="Wrap" />
                             </StackPanel>
 
-                            <Button Grid.Column="2" Content="☁️ Rescatar Google Fotos  →" Style="{StaticResource PrimaryOrangeButton}"
-                                    FontSize="16" Padding="20,13" VerticalAlignment="Center" Click="ChooseGooglePhotosMode_Click" />
+                            <Button Grid.Column="2" Content="✨ Empezar Todo en Uno  →" Style="{StaticResource PrimaryPurpleButton}"
+                                    FontSize="16" Padding="20,13" VerticalAlignment="Center" Click="ChooseAllInOneMode_Click" />
                         </Grid>
                     </Border>
+
+                    <!-- 3 INDIVIDUAL MODE CARDS -->
+                    <UniformGrid Rows="1" Columns="3">
+                        <!-- Card 1: Phone Mode -->
+                        <Border Style="{StaticResource CardBorder}" Margin="0,0,7,0" Padding="18,18" BorderBrush="#BBF7D0" BorderThickness="1.5">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <StackPanel HorizontalAlignment="Center">
+                                    <TextBlock Text="📱" FontSize="40" HorizontalAlignment="Center" Margin="0,0,0,6" />
+                                    <TextBlock Text="Solo móvil Android" FontSize="17" FontWeight="Bold"
+                                               Foreground="{StaticResource TextPrimary}" TextAlignment="Center" TextWrapping="Wrap" />
+                                    <TextBlock Text="Copia fotos, vídeos y documentos por cable USB y libera espacio en tu móvil."
+                                               FontSize="13.5" Foreground="{StaticResource TextSecondary}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,6,0,10" />
+                                    <Border x:Name="HomePhoneDetectedPill" Visibility="Collapsed"
+                                            Background="#F0FDF4" BorderBrush="#86EFAC" BorderThickness="1" CornerRadius="8" Padding="8,4" Margin="0,0,0,10" HorizontalAlignment="Center">
+                                        <TextBlock x:Name="HomePhoneDetectedText" Text="✅ Móvil detectado" FontSize="12" FontWeight="Bold" Foreground="#166534" />
+                                    </Border>
+                                </StackPanel>
+                                <Button Grid.Row="1" Content="Mi móvil  →" Style="{StaticResource PrimaryGreenButton}"
+                                        FontSize="15" Padding="14,10" Click="ChoosePhoneMode_Click" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Card 2: Google Photos Mode -->
+                        <Border Style="{StaticResource CardBorder}" Margin="4,0" Padding="18,18" BorderBrush="#FDBA74" BorderThickness="1.5">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <StackPanel HorizontalAlignment="Center">
+                                    <TextBlock Text="☁️" FontSize="40" HorizontalAlignment="Center" Margin="0,0,0,6" />
+                                    <TextBlock Text="Solo Google Fotos" FontSize="17" FontWeight="Bold"
+                                               Foreground="#9A3412" TextAlignment="Center" TextWrapping="Wrap" />
+                                    <TextBlock Text="Rescata tus 15 GB desde Google Takeout (.zip), arregla fechas JSON y libera la nube."
+                                               FontSize="13.5" Foreground="{StaticResource TextSecondary}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,6,0,10" />
+                                </StackPanel>
+                                <Button Grid.Row="1" Content="Google Fotos  →" Style="{StaticResource PrimaryOrangeButton}"
+                                        FontSize="15" Padding="14,10" Click="ChooseGooglePhotosMode_Click" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Card 3: PC & External Drives Organizer Mode -->
+                        <Border Style="{StaticResource CardBorder}" Margin="7,0,0,0" Padding="18,18" BorderBrush="#BFDBFE" BorderThickness="1.5">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <StackPanel HorizontalAlignment="Center">
+                                    <TextBlock Text="🗂️" FontSize="40" HorizontalAlignment="Center" Margin="0,0,0,6" />
+                                    <TextBlock Text="PC y Discos Externos" FontSize="17" FontWeight="Bold"
+                                               Foreground="{StaticResource TextPrimary}" TextAlignment="Center" TextWrapping="Wrap" />
+                                    <TextBlock Text="Busca fotos automáticamente en tu PC, discos duros externos y USB, y ordénalo todo."
+                                               FontSize="13.5" Foreground="{StaticResource TextSecondary}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,6,0,10" />
+                                </StackPanel>
+                                <Button Grid.Row="1" Content="PC y Discos  →" Style="{StaticResource PrimaryBlueButton}"
+                                        FontSize="15" Padding="14,10" Click="ChoosePcMode_Click" />
+                            </Grid>
+                        </Border>
+                    </UniformGrid>
+                </StackPanel>
+
+                <!-- ==================== ALL-IN-ONE SETUP PANEL (CHOOSE MASTER DESTINATION) ==================== -->
+                <StackPanel x:Name="AllInOneSetupPanel" Visibility="Collapsed">
+                    <TextBlock Text="🎯 Paso inicial: ¿Dónde guardaremos TODO ordenado?" FontSize="24" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" />
+                    <TextBlock Text="Elige una única carpeta (en tu PC o en un disco duro externo). Aquí uniremos sin duplicados las fotos del Móvil, de Google Fotos y de tus discos antiguos."
+                               FontSize="15" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" Margin="0,5,0,14" />
+
+                    <!-- Suggested Master Destinations -->
+                    <ItemsControl x:Name="AllInOneDestinationsItemsControl" Margin="0,0,0,10">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Click="SelectAllInOneDestination_Click" Tag="{Binding FullPath}"
+                                        HorizontalContentAlignment="Stretch" Cursor="Hand" Margin="0,0,0,8" Background="Transparent" BorderThickness="0" Padding="0">
+                                    <Border Style="{StaticResource CardBorder}" Padding="16,12">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding Icon}" FontSize="26" Margin="0,0,12,0" VerticalAlignment="Center" />
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Title}" FontSize="17" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" />
+                                                <TextBlock Text="{Binding Subtitle}" FontSize="13.5" Foreground="{StaticResource TextSecondary}" Margin="0,2,0,0" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <!-- Master Destination Box -->
+                    <Border Style="{StaticResource CardBorder}" Background="#F5F3FF" BorderBrush="#C4B5FD" BorderThickness="1.5" Margin="0,0,0,14">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="Carpeta maestra del Rescate Completo:" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource AccentPurple}" />
+                                <TextBlock x:Name="AllInOneDestText" Text="" FontSize="17" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" TextWrapping="Wrap" Margin="0,3,0,2" />
+                                <TextBlock x:Name="AllInOneDestSpaceText" Text="" FontSize="13.5" Foreground="#166534" FontWeight="SemiBold" />
+                            </StackPanel>
+                            <Button Grid.Column="1" Content="📁 Elegir otra carpeta..." Style="{StaticResource SecondaryButton}"
+                                    Padding="14,10" FontSize="14" Margin="12,0,0,0" VerticalAlignment="Center" Click="BrowseAllInOneDestination_Click" />
+                        </Grid>
+                    </Border>
+
+                    <!-- Smart Pro Tip: Request Google Takeout NOW so it prepares in the background -->
+                    <Border Style="{StaticResource CardBorder}" Background="#FFF7ED" BorderBrush="#FDBA74" BorderThickness="1.5" Padding="18" Margin="0,0,0,16">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock Text="💡 Truco para ahorrar horas: Pide ya Google Takeout" FontSize="16" FontWeight="Bold" Foreground="#9A3412" />
+                                <TextBlock Text="Si también vas a vaciar Google Fotos (15 GB), pulsa aquí ahora para solicitar los .zip. Así Google los irá preparando mientras copiamos tu móvil."
+                                           FontSize="13.5" Foreground="#7C2D12" TextWrapping="Wrap" Margin="0,3,0,0" />
+                            </StackPanel>
+                            <Button Grid.Column="1" Content="🌐 Pedir Google Takeout" Style="{StaticResource PrimaryOrangeButton}"
+                                    FontSize="14" Padding="15,10" VerticalAlignment="Center" Click="OpenGoogleTakeout_Click" />
+                        </Grid>
+                    </Border>
+
+                    <Grid>
+                        <Button Content="← Volver al inicio" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left" Click="GoHome_Click" />
+                        <Button Content="🚀 Empezar Misión 1: Móvil Android  →" Style="{StaticResource PrimaryPurpleButton}"
+                                HorizontalAlignment="Right" Click="StartAllInOneMission1_Click" />
+                    </Grid>
                 </StackPanel>
 
                 <!-- ==================== GOOGLE PHOTOS STEP 1: TAKEOUT GUIDE + ZIP PICKER ==================== -->
@@ -304,7 +455,11 @@
                             </ItemsControl>
 
                             <Grid Margin="0,6,0,0">
-                                <Button Content="← Volver al inicio" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left" Click="GoHome_Click" />
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                                    <Button Content="← Volver al inicio" Style="{StaticResource SecondaryButton}" Click="GoHome_Click" />
+                                    <Button x:Name="GoogleAllInOneSkipBtn" Content="Saltar Google Fotos → PC y Discos" Style="{StaticResource SecondaryButton}"
+                                            Margin="10,0,0,0" Visibility="Collapsed" Click="SkipGoogleMission_Click" />
+                                </StackPanel>
                                 <Button x:Name="StartGoogleScanBtn" Content="🔍 Analizar Google Takeout  →" Style="{StaticResource PrimaryGreenButton}"
                                         HorizontalAlignment="Right" IsEnabled="False" Click="StartGoogleScan_Click" />
                             </Grid>
@@ -312,37 +467,83 @@
                     </Border>
                 </StackPanel>
 
-                <!-- ==================== PC STEP 1: MULTI-FOLDER PICKER (+) ==================== -->
+                <!-- ==================== PC & EXTERNAL DRIVES STEP 1: AUTO-DISCOVER + MULTI-FOLDER PICKER ==================== -->
                 <StackPanel x:Name="PcStep1Panel" Visibility="Collapsed">
-                    <Border Style="{StaticResource CardBorder}" Padding="24">
+                    <Border Style="{StaticResource CardBorder}" Padding="22">
                         <StackPanel>
-                            <TextBlock Text="🗂️ Añade las carpetas que quieras organizar" FontSize="24" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" />
-                            <TextBlock Text="Pulsa el botón «+ Añadir carpeta» tantas veces como necesites (por ejemplo, carpetas de móviles antiguos o tarjetas SD). Tus carpetas originales NO se borrarán."
-                                       FontSize="15" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" Margin="0,6,0,18" />
+                            <TextBlock Text="💻 Busca fotos en tu PC, discos duros externos y USB" FontSize="23" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" />
+                            <TextBlock Text="Pulsa el botón azul para que B&amp;P busque automáticamente todas las carpetas con fotos en este ordenador y en cualquier disco duro externo o pendrive conectado. Tus archivos originales NO se borrarán."
+                                       FontSize="14.5" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" Margin="0,6,0,16" />
 
-                            <Button Content="➕ Añadir carpeta del ordenador" Style="{StaticResource PrimaryBlueButton}"
-                                    HorizontalAlignment="Left" FontSize="16" Padding="20,11" Margin="0,0,0,18" Click="AddPcFolder_Click" />
+                            <WrapPanel Margin="0,0,0,14">
+                                <Button x:Name="AutoDiscoverDrivesBtn" Content="🔎 Buscar fotos en este PC y discos externos" Style="{StaticResource PrimaryBlueButton}"
+                                        FontSize="15.5" Padding="18,11" Margin="0,0,10,8" Click="AutoDiscoverPcAndDrives_Click" />
+                                <Button Content="➕ Añadir carpeta manualmente" Style="{StaticResource SecondaryButton}"
+                                        FontSize="14.5" Padding="16,11" Margin="0,0,0,8" Click="AddPcFolder_Click" />
+                            </WrapPanel>
+
+                            <!-- Live Discovery Progress Bar -->
+                            <Border x:Name="PcDiscoverStatusBar" Visibility="Collapsed" Background="#EFF6FF" BorderBrush="#93C5FD"
+                                    BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,0,14">
+                                <StackPanel>
+                                    <TextBlock x:Name="PcDiscoverStatusText" Text="Buscando fotos en tus discos..." FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource AccentBlue}" Margin="0,0,0,6" />
+                                    <ProgressBar IsIndeterminate="True" Height="8" Foreground="{StaticResource AccentBlue}" Background="#DBEAFE" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Auto-Discovered Folders Checklist -->
+                            <StackPanel x:Name="DiscoveredFoldersPanel" Visibility="Collapsed" Margin="0,0,0,14">
+                                <TextBlock Text="✨ Carpetas con fotos encontradas en tu PC y discos externos (marca las que quieras incluir):"
+                                           FontSize="14.5" FontWeight="Bold" Foreground="#1E40AF" Margin="0,0,0,8" TextWrapping="Wrap" />
+                                <ItemsControl x:Name="DiscoveredFoldersItemsControl">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="#F0F9FF" BorderBrush="#BAE6FD" BorderThickness="1" CornerRadius="10" Padding="12,10" Margin="0,0,0,7">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,0,12,0"
+                                                              Checked="DiscoveredFolderCheckbox_Changed" Unchecked="DiscoveredFolderCheckbox_Changed">
+                                                        <CheckBox.LayoutTransform>
+                                                            <ScaleTransform ScaleX="1.35" ScaleY="1.35" />
+                                                        </CheckBox.LayoutTransform>
+                                                    </CheckBox>
+                                                    <TextBlock Grid.Column="1" Text="{Binding DriveIcon}" FontSize="22" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding DisplayTitle}" FontSize="15" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" />
+                                                        <TextBlock Text="{Binding FolderPath}" FontSize="12.5" Foreground="{StaticResource TextMuted}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding SummaryLine}" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource AccentBlue}" Margin="0,2,0,0" />
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
 
                             <!-- Empty hint -->
                             <Border x:Name="PcFoldersEmptyHint" Background="#F8FAFC" BorderBrush="{StaticResource BorderSubtle}"
-                                    BorderThickness="1" CornerRadius="12" Padding="18" Margin="0,0,0,16">
-                                <TextBlock Text="Todavía no has añadido ninguna carpeta. Pulsa «➕ Añadir carpeta del ordenador» para empezar."
-                                           FontSize="15" Foreground="{StaticResource TextMuted}" TextAlignment="Center" />
+                                    BorderThickness="1" CornerRadius="12" Padding="16" Margin="0,0,0,14">
+                                <TextBlock Text="Pulsa «🔎 Buscar fotos en este PC y discos externos» para encontrar tus fotos automáticamente, o añade carpetas a mano."
+                                           FontSize="14.5" Foreground="{StaticResource TextMuted}" TextAlignment="Center" TextWrapping="Wrap" />
                             </Border>
 
-                            <!-- Added Folders List -->
-                            <ItemsControl x:Name="PcFoldersItemsControl" Margin="0,0,0,14">
+                            <!-- Manually Added Folders List -->
+                            <ItemsControl x:Name="PcFoldersItemsControl" Margin="0,0,0,12">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Background="#F8FAFC" BorderBrush="#CBD5E1" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,0,8">
+                                        <Border Background="#F8FAFC" BorderBrush="#CBD5E1" BorderThickness="1" CornerRadius="10" Padding="14,9" Margin="0,0,0,8">
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
-                                                <TextBlock Text="📁" FontSize="20" Margin="0,0,10,0" VerticalAlignment="Center" />
-                                                <TextBlock Grid.Column="1" Text="{Binding}" FontSize="15" FontWeight="SemiBold"
+                                                <TextBlock Text="📁" FontSize="19" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="1" Text="{Binding}" FontSize="14.5" FontWeight="SemiBold"
                                                            Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" TextWrapping="Wrap" />
                                                 <Button Grid.Column="2" Content="✕ Quitar" Tag="{Binding}" Style="{StaticResource SecondaryButton}"
                                                         Padding="10,5" FontSize="13" Margin="10,0,0,0" Click="RemovePcFolder_Click" />
@@ -352,9 +553,13 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
 
-                            <Grid Margin="0,8,0,0">
-                                <Button Content="← Volver al inicio" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left" Click="GoHome_Click" />
-                                <Button x:Name="StartPcScanBtn" Content="🔍 Analizar carpetas añadidas  →" Style="{StaticResource PrimaryGreenButton}"
+                            <Grid Margin="0,6,0,0">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                                    <Button Content="← Volver al inicio" Style="{StaticResource SecondaryButton}" Click="GoHome_Click" />
+                                    <Button x:Name="PcAllInOneSkipBtn" Content="No tengo fotos en el PC → Terminar" Style="{StaticResource SecondaryButton}"
+                                            Margin="10,0,0,0" Visibility="Collapsed" Click="SkipPcMission_Click" />
+                                </StackPanel>
+                                <Button x:Name="StartPcScanBtn" Content="🔍 Analizar carpetas seleccionadas  →" Style="{StaticResource PrimaryGreenButton}"
                                         HorizontalAlignment="Right" IsEnabled="False" Click="StartPcScan_Click" />
                             </Grid>
                         </StackPanel>
@@ -384,6 +589,16 @@
                             <Button Content="🔍 Comprobar ahora" Style="{StaticResource SecondaryButton}"
                                     HorizontalAlignment="Center" Click="RecheckPhone_Click" />
                         </StackPanel>
+                    </Border>
+
+                    <!-- All-in-One Skip Phone Bar -->
+                    <Border x:Name="PhoneAllInOneSkipBar" Style="{StaticResource CardBorder}" Visibility="Collapsed"
+                            Background="#F5F3FF" BorderBrush="#DDD6FE" Padding="16,12" Margin="0,12,0,0">
+                        <Grid>
+                            <TextBlock Text="¿No vas a copiar ningún móvil ahora?" FontSize="14.5" FontWeight="SemiBold" Foreground="#5B21B6" VerticalAlignment="Center" />
+                            <Button Content="Saltar móvil → Ir a Google Fotos" Style="{StaticResource SecondaryButton}"
+                                    HorizontalAlignment="Right" Padding="14,8" FontSize="14" Click="SkipPhoneMission_Click" />
+                        </Grid>
                     </Border>
 
                     <!-- State B: Charging Only (MTP Not Enabled) -->
@@ -690,7 +905,7 @@
                             <TextBlock x:Name="CopyStatusText" Text="Preparando copia..." FontSize="16" Foreground="{StaticResource TextPrimary}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
                             <TextBlock x:Name="CopyCategoryText" Text="" FontSize="14" Foreground="{StaticResource TextMuted}" HorizontalAlignment="Center" Margin="0,4,0,22" />
 
-                            <Button Content="Detener copia" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Center" Click="CancelCopy_Click" />
+                            <Button Content="⏸️ Pausar y guardar para seguir mañana" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Center" Click="CancelCopy_Click" />
                         </StackPanel>
                     </Border>
                 </StackPanel>
@@ -712,6 +927,21 @@
                                 <Button x:Name="OpenMemesFolderBtn" Content="👀 Revisar posibles memes apartados" Style="{StaticResource SecondaryButton}"
                                         Margin="12,0,0,0" Visibility="Collapsed" Click="OpenMemesFolder_Click" />
                             </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- All-in-One Next Mission Transition Card -->
+                    <Border x:Name="AllInOneNextMissionCard" Style="{StaticResource CardBorder}" Visibility="Collapsed"
+                            Background="#F5F3FF" BorderBrush="#A78BFA" BorderThickness="2" Margin="0,0,0,16">
+                        <StackPanel HorizontalAlignment="Center">
+                            <TextBlock x:Name="AllInOneNextTitleText" Text="✅ ¡Misión completada!" FontSize="21" FontWeight="Bold" Foreground="#4C1D95" TextAlignment="Center" />
+                            <TextBlock x:Name="AllInOneNextSubtitleText" Text="" FontSize="15" Foreground="#5B21B6" TextAlignment="Center" TextWrapping="Wrap" Margin="0,6,0,14" />
+                            <WrapPanel HorizontalAlignment="Center">
+                                <Button x:Name="AllInOneNextMissionBtn" Content="➡️ Continuar a la siguiente misión" Style="{StaticResource PrimaryPurpleButton}"
+                                        FontSize="16" Padding="20,12" Margin="0,0,10,6" Click="ContinueNextAllInOneMission_Click" />
+                                <Button Content="⏸️ Pausar y seguir mañana" Style="{StaticResource SecondaryButton}"
+                                        FontSize="15" Padding="16,12" Margin="0,0,0,6" Click="PauseAndSaveSession_Click" />
+                            </WrapPanel>
                         </StackPanel>
                     </Border>
 

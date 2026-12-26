@@ -25,6 +25,8 @@ public partial class MainWindow : Window
     private readonly AndroidMediaScanner _scanner = new();
     private readonly LocalFolderScanner _localScanner = new();
     private readonly GoogleTakeoutScanner _googleScanner = new();
+    private readonly DrivePhotoDiscoverer _driveDiscoverer = new();
+    private readonly SessionCheckpointService _checkpoint = new();
     private readonly BackupService _backupService = new();
     private readonly OtaUpdateService _otaService = new();
     private readonly VoiceGuideService _voice = new();
@@ -34,11 +36,17 @@ public partial class MainWindow : Window
     private bool _isDownloadingOta;
 
     private WizardMode _mode = WizardMode.Phone;
-    private int _currentStep; // 0 = Home, 1..5 = Wizard steps
+    private bool _isAllInOne;
+    private int _allInOneMission; // 0 = Setup, 1 = Phone, 2 = Google, 3 = PC & Drives, 4 = Finale
+    private SavedSessionState? _activeSession;
+    private bool _isCopying;
+
+    private int _currentStep; // 0 = Home, -1 = AllInOneSetup, 1..5 = Wizard steps
     private bool _isDetecting;
     private DeviceConnectionStatus _lastSpokenStatus = DeviceConnectionStatus.Disconnected;
     private DetectedPhoneInfo _currentPhone = new();
     private readonly ObservableCollection<string> _pcSourceFolders = new();
+    private readonly ObservableCollection<DiscoveredPhotoFolder> _discoveredFolders = new();
     private readonly ObservableCollection<string> _googleSources = new();
     private List<MediaCategoryGroup> _scannedCategories = new();
     private string _selectedDestination = string.Empty;
@@ -49,6 +57,7 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _scanCts;
     private CancellationTokenSource? _thumbCts;
     private CancellationTokenSource? _copyCts;
+    private CancellationTokenSource? _discoverCts;
 
     public MainWindow(int testLimit)
     {
@@ -67,6 +76,7 @@ public partial class MainWindow : Window
         }
 
         PcFoldersItemsControl.ItemsSource = _pcSourceFolders;
+        DiscoveredFoldersItemsControl.ItemsSource = _discoveredFolders;
         GoogleSourcesItemsControl.ItemsSource = _googleSources;
 
         string pictures = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
@@ -82,8 +92,23 @@ public partial class MainWindow : Window
         Loaded += async (_, _) =>
         {
             ShowStep(0);
+            RefreshResumeBanner();
             await PollPhoneAsync();
             _ = CheckOtaAsync(showUpToDateMessage: false);
+        };
+
+        Closing += (_, _) =>
+        {
+            if (_isCopying || _isAllInOne)
+            {
+                if (_isCopying)
+                {
+                    _copyCts?.Cancel();
+                    if (_activeSession != null)
+                        _activeSession.WasInterruptedDuringCopy = true;
+                }
+                PersistCurrentSession();
+            }
         };
 
         Closed += (_, _) =>
@@ -92,6 +117,7 @@ public partial class MainWindow : Window
             _scanCts?.Cancel();
             _thumbCts?.Cancel();
             _copyCts?.Cancel();
+            _discoverCts?.Cancel();
             _voice.Dispose();
         };
     }
@@ -103,7 +129,10 @@ public partial class MainWindow : Window
         _currentStep = step;
 
         HomePanel.Visibility = step == 0 ? Visibility.Visible : Visibility.Collapsed;
-        BackHomeHeaderBtn.Visibility = step > 0 ? Visibility.Visible : Visibility.Collapsed;
+        AllInOneSetupPanel.Visibility = step == -1 ? Visibility.Visible : Visibility.Collapsed;
+        BackHomeHeaderBtn.Visibility = step != 0 ? Visibility.Visible : Visibility.Collapsed;
+        PauseSaveHeaderBtn.Visibility = (_isAllInOne && step != 0) ? Visibility.Visible : Visibility.Collapsed;
+        AllInOneBar.Visibility = (_isAllInOne && step != 0) ? Visibility.Visible : Visibility.Collapsed;
         StepperBar.Visibility = step > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         Step1Panel.Visibility = (step == 1 && _mode == WizardMode.Phone) ? Visibility.Visible : Visibility.Collapsed;
@@ -114,15 +143,26 @@ public partial class MainWindow : Window
         Step4Panel.Visibility = step == 4 ? Visibility.Visible : Visibility.Collapsed;
         Step5Panel.Visibility = step == 5 ? Visibility.Visible : Visibility.Collapsed;
 
+        // Show All-in-One skip buttons only when inside All-in-One mode
+        PhoneAllInOneSkipBar.Visibility = _isAllInOne ? Visibility.Visible : Visibility.Collapsed;
+        GoogleAllInOneSkipBtn.Visibility = _isAllInOne ? Visibility.Visible : Visibility.Collapsed;
+        PcAllInOneSkipBtn.Visibility = _isAllInOne ? Visibility.Visible : Visibility.Collapsed;
+
         StepText1.Text = _mode switch
         {
-            WizardMode.PcFolders => "1. Elegir carpetas",
+            WizardMode.PcFolders => "1. PC y Discos",
             WizardMode.GooglePhotos => "1. Google Takeout",
             _ => "1. Conectar móvil"
         };
 
         if (step > 0)
             UpdateStepperVisuals(step);
+
+        if (_isAllInOne && step != 0)
+            UpdateAllInOneMissionBar();
+
+        if (step == 0)
+            RefreshResumeBanner();
 
         // Poll USB on Home (for live phone badge) and on Phone Step 1
         if (step == 0 || (step == 1 && _mode == WizardMode.Phone))
@@ -168,6 +208,8 @@ public partial class MainWindow : Window
 
     private async void ChoosePhoneMode_Click(object sender, RoutedEventArgs e)
     {
+        _isAllInOne = false;
+        _activeSession = null;
         _mode = WizardMode.Phone;
         _userPickedCustomDestination = false;
         _customFolderName = string.Empty;
@@ -178,16 +220,20 @@ public partial class MainWindow : Window
 
     private void ChoosePcMode_Click(object sender, RoutedEventArgs e)
     {
+        _isAllInOne = false;
+        _activeSession = null;
         _mode = WizardMode.PcFolders;
         _userPickedCustomDestination = false;
         _customFolderName = string.Empty;
         RefreshPcFoldersUi();
         ShowStep(1);
-        _voice.Speak("Pulsa añadir carpeta del ordenador para elegir las carpetas que quieras organizar.");
+        _voice.Speak("Pulsa buscar fotos en este PC y discos externos para encontrar todas tus fotos automáticamente, o añade carpetas a mano.");
     }
 
     private void ChooseGooglePhotosMode_Click(object sender, RoutedEventArgs e)
     {
+        _isAllInOne = false;
+        _activeSession = null;
         _mode = WizardMode.GooglePhotos;
         _userPickedCustomDestination = false;
         _customFolderName = string.Empty;
@@ -195,6 +241,424 @@ public partial class MainWindow : Window
         ShowStep(1);
         _voice.Speak("Vamos a rescatar tus fotos de Google Fotos. Si aún no tienes los archivos zip de Google Takeout, pulsa abrir Google Takeout. Si ya los descargaste, añádelos abajo.");
     }
+
+    // ==================== ALL-IN-ONE COMPLETE RESCUE + PAUSE / RESUME ====================
+
+    private void ChooseAllInOneMode_Click(object sender, RoutedEventArgs e)
+    {
+        _isAllInOne = true;
+        _allInOneMission = 0;
+        _userPickedCustomDestination = false;
+        _customFolderName = "Rescate Completo";
+
+        string pictures = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+        _selectedDestination = Path.Combine(pictures, "Rescate Completo");
+
+        _activeSession = new SavedSessionState
+        {
+            Mode = "AllInOne",
+            ActiveMission = 0,
+            DestinationRoot = _selectedDestination,
+            CustomFolderName = _customFolderName,
+            Options = ReadCurrentBackupOptions()
+        };
+
+        var options = _backupService.GetSuggestedDestinations(_customFolderName);
+        AllInOneDestinationsItemsControl.ItemsSource = options;
+        if (options.Count > 0)
+            _selectedDestination = options[0].FullPath;
+
+        RefreshAllInOneDestinationDisplay();
+        ShowStep(-1);
+        _voice.Speak("Bienvenido al Rescate Completo. Primero elige dónde guardaremos todas tus fotos del móvil, Google Fotos, ordenador y discos externos en un solo lugar sin duplicados.");
+    }
+
+    private void SelectAllInOneDestination_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Button btn && btn.Tag is string path)
+        {
+            _selectedDestination = path;
+            _userPickedCustomDestination = true;
+            RefreshAllInOneDestinationDisplay();
+        }
+    }
+
+    private void BrowseAllInOneDestination_Click(object sender, RoutedEventArgs e)
+    {
+        using var dialog = new System.Windows.Forms.FolderBrowserDialog
+        {
+            Description = "Elige la carpeta maestra donde guardar todo el Rescate Completo",
+            UseDescriptionForTitle = true,
+            SelectedPath = Directory.Exists(_selectedDestination)
+                ? _selectedDestination
+                : Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)
+        };
+
+        if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK && !string.IsNullOrWhiteSpace(dialog.SelectedPath))
+        {
+            _selectedDestination = dialog.SelectedPath;
+            _userPickedCustomDestination = true;
+            RefreshAllInOneDestinationDisplay();
+        }
+    }
+
+    private void RefreshAllInOneDestinationDisplay()
+    {
+        AllInOneDestText.Text = _selectedDestination;
+        ulong freeBytes = BackupService.GetFreeBytesForPath(_selectedDestination);
+        AllInOneDestSpaceText.Text = freeBytes > 0
+            ? $"✅ Espacio libre en esta unidad: {DetectedPhoneInfo.FormatBytes(freeBytes)}"
+            : "Carpeta seleccionada lista";
+        if (_activeSession != null)
+            _activeSession.DestinationRoot = _selectedDestination;
+    }
+
+    private async void StartAllInOneMission1_Click(object sender, RoutedEventArgs e)
+    {
+        _userPickedCustomDestination = true;
+        _allInOneMission = 1;
+        _mode = WizardMode.Phone;
+        _lastSpokenStatus = DeviceConnectionStatus.Disconnected;
+
+        if (_activeSession != null)
+        {
+            _activeSession.DestinationRoot = _selectedDestination;
+            _activeSession.ActiveMission = 1;
+            _activeSession.PhoneMission = MissionStatus.InProgress;
+            PersistCurrentSession();
+        }
+
+        ShowStep(1);
+        await PollPhoneAsync();
+    }
+
+    private void SkipPhoneMission_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeSession != null)
+            _activeSession.PhoneMission = MissionStatus.Skipped;
+        EnterAllInOneMission2Google();
+    }
+
+    private void SkipGoogleMission_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeSession != null)
+            _activeSession.GoogleMission = MissionStatus.Skipped;
+        EnterAllInOneMission3Pc();
+    }
+
+    private void SkipPcMission_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeSession != null)
+            _activeSession.PcMission = MissionStatus.Skipped;
+        ShowAllInOneGrandFinale();
+    }
+
+    private void EnterAllInOneMission2Google()
+    {
+        _allInOneMission = 2;
+        _mode = WizardMode.GooglePhotos;
+        if (_activeSession != null)
+        {
+            _activeSession.ActiveMission = 2;
+            _activeSession.GoogleMission = MissionStatus.InProgress;
+            PersistCurrentSession();
+        }
+        RefreshGoogleSourcesUi();
+        ShowStep(1);
+        _voice.Speak("Misión 2: Google Fotos. Añade tus archivos zip de Google Takeout, o pulsa pausar si aún estás esperando el correo de Google.");
+    }
+
+    private void EnterAllInOneMission3Pc()
+    {
+        _allInOneMission = 3;
+        _mode = WizardMode.PcFolders;
+        if (_activeSession != null)
+        {
+            _activeSession.ActiveMission = 3;
+            _activeSession.PcMission = MissionStatus.InProgress;
+            PersistCurrentSession();
+        }
+        RefreshPcFoldersUi();
+        ShowStep(1);
+        _voice.Speak("Misión 3: Ordenador y discos externos. Pulsa el botón azul para buscar automáticamente fotos en este ordenador y en cualquier disco duro externo conectado.");
+    }
+
+    private void ContinueNextAllInOneMission_Click(object sender, RoutedEventArgs e)
+    {
+        if (_allInOneMission == 1)
+            EnterAllInOneMission2Google();
+        else if (_allInOneMission == 2)
+            EnterAllInOneMission3Pc();
+        else
+            ShowAllInOneGrandFinale();
+    }
+
+    private void ShowAllInOneGrandFinale()
+    {
+        _allInOneMission = 4;
+        var summary = _activeSession ?? new SavedSessionState { DestinationRoot = _selectedDestination };
+        _checkpoint.ClearSession();
+
+        ShowStep(5);
+        AllInOneNextMissionCard.Visibility = Visibility.Collapsed;
+        SafeDeleteCard.Visibility = Visibility.Collapsed;
+        GoogleCloudCleanupCard.Visibility = Visibility.Collapsed;
+        PcOriginalsSafeCard.Visibility = Visibility.Visible;
+
+        FinishHeadlineText.Text = "🏆 ¡Rescate Completo terminado con éxito!";
+        var lines = new List<string>
+        {
+            $"• 📱 Móvil Android: {FormatMissionStatus(summary.PhoneMission)}",
+            $"• ☁️ Google Fotos (15 GB): {FormatMissionStatus(summary.GoogleMission)}",
+            $"• 💻 PC y Discos Externos: {FormatMissionStatus(summary.PcMission)}",
+            $"• 💾 Total archivos guardados: {summary.TotalCopiedAcrossMissions:N0} ({DetectedPhoneInfo.FormatBytes(summary.TotalBytesAcrossMissions)})"
+        };
+        if (summary.TotalDuplicatesSkippedAcrossMissions > 0)
+            lines.Add($"• 👯 Total duplicados evitados entre móvil, Google y discos: {summary.TotalDuplicatesSkippedAcrossMissions:N0}");
+        if (summary.TotalMemesSeparatedAcrossMissions > 0)
+            lines.Add($"• 🧹 Posibles memes apartados: {summary.TotalMemesSeparatedAcrossMissions:N0}");
+        lines.Add($"Carpeta maestra: {summary.DestinationRoot}");
+
+        FinishSummaryText.Text = string.Join("\n", lines);
+        _lastBackupResult = new BackupResult
+        {
+            DestinationRoot = summary.DestinationRoot,
+            MemesReviewFolder = Path.Combine(summary.DestinationRoot, BackupService.MemesReviewFolderName)
+        };
+        OpenMemesFolderBtn.Visibility = Directory.Exists(_lastBackupResult.MemesReviewFolder) ? Visibility.Visible : Visibility.Collapsed;
+        _voice.Speak("¡Enhorabuena! El Rescate Completo ha terminado. Todas tus fotos del móvil, Google Fotos, ordenador y discos externos están guardadas y ordenadas sin duplicados.");
+    }
+
+    private static string FormatMissionStatus(MissionStatus status) => status switch
+    {
+        MissionStatus.Completed => "✅ Completado",
+        MissionStatus.Skipped => "⏭️ Saltado",
+        _ => "⬜ Pendiente"
+    };
+
+    private void UpdateAllInOneMissionBar()
+    {
+        var pills = new[] { MissionPill0, MissionPill1, MissionPill2, MissionPill3, MissionPill4 };
+        var texts = new[] { MissionText0, MissionText1, MissionText2, MissionText3, MissionText4 };
+
+        var activeBg = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xED, 0xE9, 0xFE));
+        var doneBg = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xF0, 0xFD, 0xF4));
+        var activeFg = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x6D, 0x28, 0xD9));
+        var doneFg = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x16, 0xA3, 0x4A));
+        var mutedFg = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x64, 0x74, 0x8B));
+
+        for (int i = 0; i < 5; i++)
+        {
+            if (i == _allInOneMission)
+            {
+                pills[i].Background = activeBg;
+                texts[i].Foreground = activeFg;
+                texts[i].FontWeight = FontWeights.Bold;
+            }
+            else if (i < _allInOneMission)
+            {
+                pills[i].Background = doneBg;
+                texts[i].Foreground = doneFg;
+                texts[i].FontWeight = FontWeights.SemiBold;
+            }
+            else
+            {
+                pills[i].Background = System.Windows.Media.Brushes.Transparent;
+                texts[i].Foreground = mutedFg;
+                texts[i].FontWeight = FontWeights.Normal;
+            }
+        }
+    }
+
+    private void PauseAndSaveSession_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isCopying)
+        {
+            _copyCts?.Cancel();
+            if (_activeSession != null)
+                _activeSession.WasInterruptedDuringCopy = true;
+        }
+
+        PersistCurrentSession();
+        System.Windows.MessageBox.Show(
+            $"✅ Progreso guardado correctamente.\n\nPuedes cerrar el programa tranquilo. La próxima vez que abras B&P verás el botón verde «▶️ Continuar donde lo dejé» (y comprobaremos automáticamente que tu última foto se guardó perfecta).\n\nCarpeta destino: {_selectedDestination}",
+            "Progreso guardado para mañana",
+            MessageBoxButton.OK,
+            MessageBoxImage.Information);
+
+        _scanCts?.Cancel();
+        _thumbCts?.Cancel();
+        _discoverCts?.Cancel();
+        ShowStep(0);
+    }
+
+    private void PersistCurrentSession()
+    {
+        if (string.IsNullOrWhiteSpace(_selectedDestination))
+            return;
+
+        _activeSession ??= new SavedSessionState();
+        _activeSession.Mode = _isAllInOne ? "AllInOne" : _mode.ToString();
+        _activeSession.ActiveMission = _allInOneMission;
+        _activeSession.DestinationRoot = _selectedDestination;
+        _activeSession.CustomFolderName = _customFolderName;
+        _activeSession.Options = ReadCurrentBackupOptions();
+        _activeSession.GoogleSources = _googleSources.ToList();
+        _activeSession.PcSources = GetAllSelectedPcFolders();
+
+        _checkpoint.SaveSession(_activeSession);
+    }
+
+    private void RefreshResumeBanner()
+    {
+        var saved = _checkpoint.LoadActiveSession();
+        if (saved == null)
+        {
+            ResumeSessionBanner.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        ResumeSessionBanner.Visibility = Visibility.Visible;
+        string modeLabel = saved.Mode switch
+        {
+            "AllInOne" => "Rescate Completo (Todo en Uno)",
+            "GooglePhotos" => "Rescatar Google Fotos (15 GB)",
+            "PcFolders" => "Organizar PC y Discos Externos",
+            _ => "Copia desde móvil Android"
+        };
+
+        ResumeSessionTitleText.Text = $"Tienes un «{modeLabel}» guardado ({saved.UpdatedAt:dd/MM HH:mm})";
+
+        var details = new List<string>();
+        if (saved.Mode == "AllInOne")
+        {
+            details.Add($"Móvil: {FormatMissionStatus(saved.PhoneMission)}  ·  Google Fotos: {FormatMissionStatus(saved.GoogleMission)}  ·  PC/Discos: {FormatMissionStatus(saved.PcMission)}");
+        }
+        else if (saved.WasInterruptedDuringCopy)
+        {
+            details.Add("Se pausó o cerró durante la copia — al continuar verificaremos el último archivo y seguiremos sin duplicar nada.");
+        }
+
+        details.Add($"Destino: {saved.DestinationRoot}");
+        if (!string.IsNullOrWhiteSpace(saved.LastVerifiedFileName))
+            details.Add($"Último archivo guardado: {saved.LastVerifiedFileName}");
+
+        ResumeSessionDetailsText.Text = string.Join("\n", details);
+    }
+
+    private async void ResumeSavedSession_Click(object sender, RoutedEventArgs e)
+    {
+        var saved = _checkpoint.LoadActiveSession();
+        if (saved == null)
+        {
+            RefreshResumeBanner();
+            return;
+        }
+
+        // Verify destination integrity: clean half-written *.byp_tmp files and verify the last saved photo
+        var report = await Task.Run(() => _checkpoint.VerifyAndCleanDestination(saved));
+        ResumeVerificationText.Text = report.SummaryMessage;
+        ResumeVerificationBanner.Visibility = Visibility.Visible;
+
+        _activeSession = saved;
+        _selectedDestination = saved.DestinationRoot;
+        _customFolderName = saved.CustomFolderName;
+        _userPickedCustomDestination = true;
+
+        SeparateVideosCheckbox.IsChecked = saved.Options.SeparateVideosSubfolder;
+        SkipDuplicatesCheckbox.IsChecked = saved.Options.SkipDuplicates;
+        SkipGifsCheckbox.IsChecked = saved.Options.SkipWhatsAppGifsAndStickers;
+        SeparateMemesCheckbox.IsChecked = saved.Options.SeparateWhatsAppMemes;
+
+        _googleSources.Clear();
+        foreach (string s in saved.GoogleSources.Where(p => File.Exists(p) || Directory.Exists(p)))
+            _googleSources.Add(s);
+
+        _pcSourceFolders.Clear();
+        foreach (string p in saved.PcSources.Where(Directory.Exists))
+            _pcSourceFolders.Add(p);
+
+        if (saved.Mode == "AllInOne")
+        {
+            _isAllInOne = true;
+            _allInOneMission = Math.Clamp(saved.ActiveMission, 0, 3);
+            if (_allInOneMission == 0)
+            {
+                var options = _backupService.GetSuggestedDestinations(string.IsNullOrWhiteSpace(_customFolderName) ? "Rescate Completo" : _customFolderName);
+                AllInOneDestinationsItemsControl.ItemsSource = options;
+                RefreshAllInOneDestinationDisplay();
+                ShowStep(-1);
+            }
+            else if (_allInOneMission == 1)
+            {
+                _mode = WizardMode.Phone;
+                ShowStep(1);
+                await PollPhoneAsync();
+            }
+            else if (_allInOneMission == 2)
+            {
+                EnterAllInOneMission2Google();
+            }
+            else
+            {
+                EnterAllInOneMission3Pc();
+            }
+        }
+        else
+        {
+            _isAllInOne = false;
+            if (saved.Mode == "GooglePhotos")
+            {
+                _mode = WizardMode.GooglePhotos;
+                RefreshGoogleSourcesUi();
+                ShowStep(1);
+            }
+            else if (saved.Mode == "PcFolders")
+            {
+                _mode = WizardMode.PcFolders;
+                RefreshPcFoldersUi();
+                ShowStep(1);
+            }
+            else
+            {
+                _mode = WizardMode.Phone;
+                ShowStep(1);
+                await PollPhoneAsync();
+            }
+        }
+
+        _voice.Speak($"Sesión recuperada. {report.SummaryMessage}");
+    }
+
+    private void DiscardSavedSession_Click(object sender, RoutedEventArgs e)
+    {
+        var confirm = System.Windows.MessageBox.Show(
+            "¿Seguro que quieres descartar el progreso guardado para empezar de cero?\n\n(Las fotos que ya se copiaron en tu carpeta destino NO se borrarán).",
+            "Descartar sesión guardada",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (confirm == MessageBoxResult.Yes)
+        {
+            _checkpoint.ClearSession();
+            _activeSession = null;
+            ResumeVerificationBanner.Visibility = Visibility.Collapsed;
+            RefreshResumeBanner();
+        }
+    }
+
+    private void DismissResumeToast_Click(object sender, RoutedEventArgs e)
+    {
+        ResumeVerificationBanner.Visibility = Visibility.Collapsed;
+    }
+
+    private BackupOptions ReadCurrentBackupOptions() => new()
+    {
+        SeparateVideosSubfolder = SeparateVideosCheckbox.IsChecked == true,
+        SkipDuplicates = SkipDuplicatesCheckbox.IsChecked == true,
+        SkipWhatsAppGifsAndStickers = SkipGifsCheckbox.IsChecked == true,
+        SeparateWhatsAppMemes = SeparateMemesCheckbox.IsChecked == true
+    };
 
     // ==================== GOOGLE PHOTOS STEP 1: TAKEOUT GUIDE & PICKER ====================
 
@@ -368,16 +832,94 @@ public partial class MainWindow : Window
 
     private async void GoHome_Click(object sender, RoutedEventArgs e)
     {
+        if (_isAllInOne)
+            PersistCurrentSession();
+
         _scanCts?.Cancel();
         _thumbCts?.Cancel();
         _copyCts?.Cancel();
+        _discoverCts?.Cancel();
+        _isAllInOne = false;
         _userPickedCustomDestination = false;
         _customFolderName = string.Empty;
         ShowStep(0);
         await PollPhoneAsync();
     }
 
-    // ==================== PC MODE STEP 1: MULTI-FOLDER PICKER (+) ====================
+    // ==================== PC & EXTERNAL DRIVES STEP 1: AUTO-DISCOVER + MULTI-FOLDER PICKER ====================
+
+    private async void AutoDiscoverPcAndDrives_Click(object sender, RoutedEventArgs e)
+    {
+        _discoverCts?.Cancel();
+        _discoverCts = new CancellationTokenSource();
+
+        AutoDiscoverDrivesBtn.IsEnabled = false;
+        PcDiscoverStatusBar.Visibility = Visibility.Visible;
+        PcDiscoverStatusText.Text = "Buscando carpetas con fotos en tu PC, discos duros externos y pendrives...";
+        _voice.Speak("Buscando fotos en tu ordenador y en los discos duros externos conectados.");
+
+        var progress = new Progress<string>(msg => PcDiscoverStatusText.Text = msg);
+
+        try
+        {
+            string? excludeDest = _isAllInOne || _userPickedCustomDestination ? _selectedDestination : null;
+            var found = await _driveDiscoverer.DiscoverAsync(excludeDest, progress, _discoverCts.Token);
+
+            _discoveredFolders.Clear();
+            foreach (var item in found)
+                _discoveredFolders.Add(item);
+
+            DiscoveredFoldersPanel.Visibility = _discoveredFolders.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            RefreshPcFoldersUi();
+
+            if (_discoveredFolders.Count == 0)
+            {
+                System.Windows.MessageBox.Show(
+                    "No hemos encontrado carpetas con fotos automáticamente. Si tienes tus fotos en una ruta especial, pulsa «➕ Añadir carpeta manualmente».",
+                    "Búsqueda completada",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
+            else
+            {
+                int totalPhotos = _discoveredFolders.Sum(f => f.TotalFiles);
+                _voice.Speak($"Hemos encontrado {_discoveredFolders.Count} carpetas con {totalPhotos} archivos entre tu ordenador y discos externos. Marca las que quieras incluir y pulsa analizar.");
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show($"Error buscando en los discos:\n{ex.Message}", "Aviso", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            PcDiscoverStatusBar.Visibility = Visibility.Collapsed;
+            AutoDiscoverDrivesBtn.IsEnabled = true;
+        }
+    }
+
+    private void DiscoveredFolderCheckbox_Changed(object sender, RoutedEventArgs e)
+    {
+        RefreshPcFoldersUi();
+    }
+
+    private List<string> GetAllSelectedPcFolders()
+    {
+        var combined = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var d in _discoveredFolders.Where(f => f.IsSelected))
+        {
+            if (seen.Add(d.FolderPath))
+                combined.Add(d.FolderPath);
+        }
+        foreach (string manual in _pcSourceFolders)
+        {
+            if (seen.Add(manual))
+                combined.Add(manual);
+        }
+        return combined;
+    }
 
     private void AddPcFolder_Click(object sender, RoutedEventArgs e)
     {
@@ -412,26 +954,28 @@ public partial class MainWindow : Window
 
     private void RefreshPcFoldersUi()
     {
-        bool hasFolders = _pcSourceFolders.Count > 0;
-        PcFoldersEmptyHint.Visibility = hasFolders ? Visibility.Collapsed : Visibility.Visible;
+        var selected = GetAllSelectedPcFolders();
+        bool hasFolders = selected.Count > 0;
+        PcFoldersEmptyHint.Visibility = (_discoveredFolders.Count == 0 && _pcSourceFolders.Count == 0) ? Visibility.Visible : Visibility.Collapsed;
         StartPcScanBtn.IsEnabled = hasFolders;
         StartPcScanBtn.Content = hasFolders
-            ? (_pcSourceFolders.Count == 1
-                ? "🔍 Analizar 1 carpeta añadida  →"
-                : $"🔍 Analizar {_pcSourceFolders.Count} carpetas añadidas  →")
-            : "🔍 Analizar carpetas añadidas  →";
+            ? (selected.Count == 1
+                ? "🔍 Analizar 1 carpeta seleccionada  →"
+                : $"🔍 Analizar {selected.Count} carpetas seleccionadas  →")
+            : "🔍 Analizar carpetas seleccionadas  →";
     }
 
     private async void StartPcScan_Click(object sender, RoutedEventArgs e)
     {
-        if (_pcSourceFolders.Count == 0) return;
+        var foldersToScan = GetAllSelectedPcFolders();
+        if (foldersToScan.Count == 0) return;
 
         ShowStep(2);
         ScanningCard.Visibility = Visibility.Visible;
         ScanResultsPanel.Visibility = Visibility.Collapsed;
         NoPhotosFoundCard.Visibility = Visibility.Collapsed;
-        ScanStatusText.Text = "Leyendo tus carpetas y fechas reales de las fotos...";
-        ScanWarningText.Text = "Tus carpetas originales no se modificarán ni borrarán.";
+        ScanStatusText.Text = "Leyendo tus carpetas del PC y discos externos...";
+        ScanWarningText.Text = "Tus carpetas y discos originales no se modificarán ni borrarán.";
 
         _scanCts?.Cancel();
         _thumbCts?.Cancel();
@@ -444,7 +988,7 @@ public partial class MainWindow : Window
         try
         {
             _scannedCategories = await _localScanner.ScanAsync(
-                _pcSourceFolders.ToList(),
+                foldersToScan,
                 _testLimit,
                 progress,
                 _scanCts.Token);
@@ -861,7 +1405,7 @@ public partial class MainWindow : Window
         if (_mode == WizardMode.PcFolders || _mode == WizardMode.GooglePhotos)
         {
             var folderSources = _mode == WizardMode.PcFolders
-                ? _pcSourceFolders.AsEnumerable()
+                ? GetAllSelectedPcFolders().AsEnumerable()
                 : _googleSources.Where(Directory.Exists);
 
             string destFull = Path.GetFullPath(_selectedDestination).TrimEnd('\\') + "\\";
@@ -915,12 +1459,25 @@ public partial class MainWindow : Window
             CopyCategoryText.Text = string.IsNullOrEmpty(p.CurrentCategoryTitle) ? "" : $"Categoría: {p.CurrentCategoryTitle}";
         });
 
-        var backupOptions = new BackupOptions
+        var backupOptions = ReadCurrentBackupOptions();
+
+        // Persist session before starting copy so even a power loss / crash can resume cleanly
+        _isCopying = true;
+        _activeSession ??= new SavedSessionState();
+        _activeSession.WasInterruptedDuringCopy = true;
+        PersistCurrentSession();
+
+        int verifiedSinceLastSave = 0;
+        Action<string, ulong, string> onFileVerified = (localPath, sizeBytes, fileName) =>
         {
-            SeparateVideosSubfolder = SeparateVideosCheckbox.IsChecked == true,
-            SkipDuplicates = SkipDuplicatesCheckbox.IsChecked == true,
-            SkipWhatsAppGifsAndStickers = SkipGifsCheckbox.IsChecked == true,
-            SeparateWhatsAppMemes = SeparateMemesCheckbox.IsChecked == true
+            if (_activeSession == null) return;
+            _activeSession.LastVerifiedFilePath = localPath;
+            _activeSession.LastVerifiedFileSize = sizeBytes;
+            _activeSession.LastVerifiedFileName = fileName;
+
+            verifiedSinceLastSave++;
+            if (verifiedSinceLastSave % 10 == 0)
+                _checkpoint.SaveSession(_activeSession);
         };
 
         try
@@ -932,28 +1489,41 @@ public partial class MainWindow : Window
                     _selectedDestination,
                     backupOptions,
                     progress,
-                    _copyCts.Token),
+                    _copyCts.Token,
+                    onFileVerified),
                 WizardMode.GooglePhotos => await _backupService.ExtractAndOrganizeTakeoutAsync(
                     _scannedCategories,
                     _selectedDestination,
                     backupOptions,
                     progress,
-                    _copyCts.Token),
+                    _copyCts.Token,
+                    onFileVerified),
                 _ => await _backupService.CopySelectedAsync(
                     _currentPhone.DeviceId,
                     _scannedCategories,
                     _selectedDestination,
                     backupOptions,
                     progress,
-                    _copyCts.Token)
+                    _copyCts.Token,
+                    onFileVerified)
             };
+
+            _isCopying = false;
+            if (_activeSession != null)
+            {
+                _activeSession.WasInterruptedDuringCopy = _lastBackupResult.WasCancelled;
+                if (_lastBackupResult.WasCancelled)
+                    PersistCurrentSession();
+            }
 
             ShowFinishScreen(_lastBackupResult);
         }
         catch (Exception ex)
         {
+            _isCopying = false;
+            PersistCurrentSession();
             System.Windows.MessageBox.Show(
-                $"Se interrumpió el proceso:\n{ex.Message}",
+                $"Se interrumpió el proceso (tu progreso ha quedado guardado para continuar):\n{ex.Message}",
                 "Aviso",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
@@ -979,13 +1549,13 @@ public partial class MainWindow : Window
 
         if (result.WasCancelled)
         {
-            FinishHeadlineText.Text = "Proceso detenido";
+            FinishHeadlineText.Text = "⏸️ Proceso pausado y guardado";
         }
         else if (totalSafe > 0)
         {
             FinishHeadlineText.Text = _mode switch
             {
-                WizardMode.PcFolders => "¡Tus carpetas ya están perfectamente organizadas!",
+                WizardMode.PcFolders => "¡Tus carpetas y discos ya están perfectamente organizados!",
                 WizardMode.GooglePhotos => "¡Tus fotos de Google Fotos ya están a salvo en el PC!",
                 _ => "¡Tus fotos ya están a salvo en el ordenador!"
             };
@@ -993,6 +1563,51 @@ public partial class MainWindow : Window
         else
         {
             FinishHeadlineText.Text = "No se copió ningún archivo nuevo";
+        }
+
+        // Handle checkpoint state and All-in-One mission progression
+        AllInOneNextMissionCard.Visibility = Visibility.Collapsed;
+        if (_isAllInOne && _activeSession != null)
+        {
+            _activeSession.TotalCopiedAcrossMissions += result.CopiedCount;
+            _activeSession.TotalDuplicatesSkippedAcrossMissions += result.SkippedDuplicatesCount;
+            _activeSession.TotalMemesSeparatedAcrossMissions += result.SeparatedMemesCount;
+            _activeSession.TotalBytesAcrossMissions += result.CopiedBytes;
+
+            if (!result.WasCancelled)
+            {
+                if (_allInOneMission == 1)
+                {
+                    _activeSession.PhoneMission = MissionStatus.Completed;
+                    _activeSession.ActiveMission = 2;
+                    PersistCurrentSession();
+                    AllInOneNextMissionCard.Visibility = Visibility.Visible;
+                    AllInOneNextTitleText.Text = "✅ ¡Misión 1 (Móvil Android) completada!";
+                    AllInOneNextSubtitleText.Text = "Ahora podemos pasar a la Misión 2: Rescatar Google Fotos (15 GB), o puedes pausar y seguir mañana.";
+                    AllInOneNextMissionBtn.Content = "➡️ Continuar a Misión 2: Google Fotos";
+                }
+                else if (_allInOneMission == 2)
+                {
+                    _activeSession.GoogleMission = MissionStatus.Completed;
+                    _activeSession.ActiveMission = 3;
+                    PersistCurrentSession();
+                    AllInOneNextMissionCard.Visibility = Visibility.Visible;
+                    AllInOneNextTitleText.Text = "✅ ¡Misión 2 (Google Fotos) completada!";
+                    AllInOneNextSubtitleText.Text = "Solo queda la Misión 3: buscar fotos viejas en tu PC y discos externos para unirlas sin duplicados.";
+                    AllInOneNextMissionBtn.Content = "➡️ Continuar a Misión 3: PC y Discos";
+                }
+                else if (_allInOneMission == 3)
+                {
+                    _activeSession.PcMission = MissionStatus.Completed;
+                    ShowAllInOneGrandFinale();
+                    return;
+                }
+            }
+        }
+        else if (!result.WasCancelled)
+        {
+            // Standalone mode completed cleanly -> clear checkpoint
+            _checkpoint.ClearSession();
         }
 
         var lines = new List<string>();
@@ -1142,6 +1757,7 @@ public partial class MainWindow : Window
 
     private async void RestartWizard_Click(object sender, RoutedEventArgs e)
     {
+        _isAllInOne = false;
         _lastSpokenStatus = DeviceConnectionStatus.Disconnected;
         _userPickedCustomDestination = false;
         _customFolderName = string.Empty;

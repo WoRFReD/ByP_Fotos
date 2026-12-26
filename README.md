@@ -8,6 +8,10 @@ Asistente sencillo, moderno y pensado para **cualquier persona (incluidas person
 
 ## ✨ Funciones principales
 
+### ✨ Rescate Completo (Todo en Uno) + Pausar y seguir mañana
+* **Un solo asistente guiado para todo:** une en una única carpeta maestra —y sin duplicados entre fuentes— las fotos del **Móvil Android + Google Fotos (15 GB) + PC y Discos Duros Externos**.
+* **Guardar y continuar otro día:** si cierras la app o pulsas `⏸️ Seguir mañana`, guarda exactamente por dónde ibas. Al volver a abrirla, limpia archivos temporales `.byp_tmp`, **verifica automáticamente que la última foto guardada quedó intacta** y retoma sin duplicar nada gracias al índice persistente de hashes (SHA-256 + dHash).
+
 ### 📱 Modo 1: Copiar desde móvil Android
 * **Detección inteligente por USB / MTP:** detecta automáticamente si el móvil está en modo *Solo carga* (con guía visual paso a paso adaptada a marcas como Samsung, Xiaomi, Motorola, Google, etc.) o con la pantalla bloqueada.
 * **Escaneo por categorías claras + miniaturas reales:** Cámara, WhatsApp, Telegram, Capturas de pantalla, Descargas y **Documentos importantes** (PDF, Word, Excel, PowerPoint...).

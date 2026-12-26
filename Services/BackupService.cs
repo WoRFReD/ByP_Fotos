@@ -88,7 +88,8 @@ public class BackupService
         string destinationRoot,
         BackupOptions options,
         IProgress<BackupProgress>? progress,
-        CancellationToken ct)
+        CancellationToken ct,
+        Action<string, ulong, string>? onFileVerified = null)
     {
         return Task.Run(async () =>
         {
@@ -123,6 +124,8 @@ public class BackupService
             var analyzer = new SmartMediaAnalyzer();
             var seenSha256 = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var seenDHashes = new List<(ulong Hash, string LocalPath)>();
+            if (options.SkipDuplicates)
+                SessionCheckpointService.LoadHashCache(destinationRoot, seenSha256, seenDHashes);
 
             try
             {
@@ -181,7 +184,7 @@ public class BackupService
                         }
 
                         // 3. Safe download to temporary file + size verification
-                        string tempPath = Path.Combine(destinationRoot, $".tmp_{Guid.NewGuid():N}{Path.GetExtension(safeName)}");
+                        string tempPath = Path.Combine(destinationRoot, $".byp_tmp_{Guid.NewGuid():N}{Path.GetExtension(safeName)}");
                         try
                         {
                             using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
@@ -292,6 +295,10 @@ public class BackupService
                                 SourceItem = item,
                                 LocalPath = finalPath
                             });
+                            onFileVerified?.Invoke(finalPath, (ulong)written.Length, item.FileName);
+
+                            if (options.SkipDuplicates && result.CopiedCount % 50 == 0)
+                                SessionCheckpointService.SaveHashCache(destinationRoot, seenSha256, seenDHashes);
                         }
                         catch
                         {
@@ -317,6 +324,8 @@ public class BackupService
             }
             finally
             {
+                if (options.SkipDuplicates && seenSha256.Count > 0)
+                    SessionCheckpointService.SaveHashCache(destinationRoot, seenSha256, seenDHashes);
                 try { if (device.IsConnected) device.Disconnect(); } catch { }
             }
 
@@ -329,7 +338,8 @@ public class BackupService
         string destinationRoot,
         BackupOptions options,
         IProgress<BackupProgress>? progress,
-        CancellationToken ct)
+        CancellationToken ct,
+        Action<string, ulong, string>? onFileVerified = null)
     {
         return Task.Run(async () =>
         {
@@ -354,6 +364,8 @@ public class BackupService
             var analyzer = new SmartMediaAnalyzer();
             var seenSha256 = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var seenDHashes = new List<(ulong Hash, string LocalPath)>();
+            if (options.SkipDuplicates)
+                SessionCheckpointService.LoadHashCache(destinationRoot, seenSha256, seenDHashes);
 
             int completed = 0;
             foreach (var (category, item) in workList)
@@ -455,22 +467,44 @@ public class BackupService
                     if (File.Exists(finalPath))
                         finalPath = GetUniqueFilePath(finalDir, safeName);
 
-                    // 5. Safe copy (never modifies original!) + apply REAL capture timestamp
-                    File.Copy(item.RemotePath, finalPath, overwrite: false);
-                    ApplyRealTimestamps(finalPath, item.DateTaken);
-
-                    if (options.SkipDuplicates)
+                    // 5. Atomic copy via *.byp_tmp (never leaves half-written files!) + apply REAL capture timestamp
+                    string atomicTmp = finalPath + ".byp_tmp";
+                    try
                     {
-                        if (sha != null) seenSha256[sha] = finalPath;
-                        if (dHash.HasValue) seenDHashes.Add((dHash.Value, finalPath));
+                        File.Copy(item.RemotePath, atomicTmp, overwrite: true);
+                        var writtenInfo = new FileInfo(atomicTmp);
+                        if (!writtenInfo.Exists || writtenInfo.Length <= 0)
+                        {
+                            SafeDeleteFile(atomicTmp);
+                            result.FailedCount++;
+                            completed++;
+                            continue;
+                        }
+                        File.Move(atomicTmp, finalPath, overwrite: false);
+                        ApplyRealTimestamps(finalPath, item.DateTaken);
+
+                        if (options.SkipDuplicates)
+                        {
+                            if (sha != null) seenSha256[sha] = finalPath;
+                            if (dHash.HasValue) seenDHashes.Add((dHash.Value, finalPath));
+                        }
+
+                        if (isMeme)
+                            result.SeparatedMemesCount++;
+
+                        result.CopiedCount++;
+                        result.CopiedBytes += (ulong)writtenInfo.Length;
+                        result.VerifiedItems.Add(new VerifiedCopiedItem { SourceItem = item, LocalPath = finalPath });
+                        onFileVerified?.Invoke(finalPath, (ulong)writtenInfo.Length, item.FileName);
+
+                        if (options.SkipDuplicates && result.CopiedCount % 50 == 0)
+                            SessionCheckpointService.SaveHashCache(destinationRoot, seenSha256, seenDHashes);
                     }
-
-                    if (isMeme)
-                        result.SeparatedMemesCount++;
-
-                    result.CopiedCount++;
-                    result.CopiedBytes += item.SizeBytes;
-                    result.VerifiedItems.Add(new VerifiedCopiedItem { SourceItem = item, LocalPath = finalPath });
+                    catch
+                    {
+                        SafeDeleteFile(atomicTmp);
+                        throw;
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -480,6 +514,9 @@ public class BackupService
 
                 completed++;
             }
+
+            if (options.SkipDuplicates && seenSha256.Count > 0)
+                SessionCheckpointService.SaveHashCache(destinationRoot, seenSha256, seenDHashes);
 
             progress?.Report(new BackupProgress
             {
@@ -501,7 +538,8 @@ public class BackupService
         string destinationRoot,
         BackupOptions options,
         IProgress<BackupProgress>? progress,
-        CancellationToken ct)
+        CancellationToken ct,
+        Action<string, ulong, string>? onFileVerified = null)
     {
         return Task.Run(async () =>
         {
@@ -528,6 +566,8 @@ public class BackupService
             var analyzer = new SmartMediaAnalyzer();
             var seenSha256 = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var seenDHashes = new List<(ulong Hash, string LocalPath)>();
+            if (options.SkipDuplicates)
+                SessionCheckpointService.LoadHashCache(destinationRoot, seenSha256, seenDHashes);
             var openArchives = new Dictionary<string, ZipArchive>(StringComparer.OrdinalIgnoreCase);
 
             int completed = 0;
@@ -675,15 +715,30 @@ public class BackupService
                         if (File.Exists(finalPath))
                             finalPath = GetUniqueFilePath(finalDir, safeName);
 
-                        // 5. Move from temp staging (if ZIP) or Copy (if extracted folder) + apply REAL timestamp
+                        // 5. Atomic Move from temp staging (if ZIP) or Atomic Copy (if extracted folder) + apply REAL timestamp
+                        ulong verifiedSize = item.SizeBytes;
                         if (tempExtractedPath != null)
                         {
+                            var fi = new FileInfo(tempExtractedPath);
+                            verifiedSize = fi.Exists ? (ulong)fi.Length : item.SizeBytes;
                             File.Move(tempExtractedPath, finalPath, overwrite: false);
                             tempExtractedPath = null;
                         }
                         else
                         {
-                            File.Copy(workingPath, finalPath, overwrite: false);
+                            string atomicTmp = finalPath + ".byp_tmp";
+                            try
+                            {
+                                File.Copy(workingPath, atomicTmp, overwrite: true);
+                                var fi = new FileInfo(atomicTmp);
+                                verifiedSize = fi.Exists ? (ulong)fi.Length : item.SizeBytes;
+                                File.Move(atomicTmp, finalPath, overwrite: false);
+                            }
+                            catch
+                            {
+                                SafeDeleteFile(atomicTmp);
+                                throw;
+                            }
                         }
 
                         ApplyRealTimestamps(finalPath, effectiveDate);
@@ -698,8 +753,12 @@ public class BackupService
                             result.SeparatedMemesCount++;
 
                         result.CopiedCount++;
-                        result.CopiedBytes += item.SizeBytes;
+                        result.CopiedBytes += verifiedSize;
                         result.VerifiedItems.Add(new VerifiedCopiedItem { SourceItem = item, LocalPath = finalPath });
+                        onFileVerified?.Invoke(finalPath, verifiedSize, item.FileName);
+
+                        if (options.SkipDuplicates && result.CopiedCount % 50 == 0)
+                            SessionCheckpointService.SaveHashCache(destinationRoot, seenSha256, seenDHashes);
                     }
                     catch (Exception ex)
                     {
@@ -713,6 +772,8 @@ public class BackupService
             }
             finally
             {
+                if (options.SkipDuplicates && seenSha256.Count > 0)
+                    SessionCheckpointService.SaveHashCache(destinationRoot, seenSha256, seenDHashes);
                 foreach (var archive in openArchives.Values)
                 {
                     try { archive.Dispose(); } catch { }

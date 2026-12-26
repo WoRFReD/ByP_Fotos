@@ -78,6 +78,57 @@ public class SmartMediaAnalyzer
     }
 
     /// <summary>
+    /// Fast integrity check used when resuming after an interrupted session to verify
+    /// that the last saved photo/file is not truncated or corrupted.
+    /// </summary>
+    public static bool IsFileIntact(string filePath)
+    {
+        try
+        {
+            var fi = new FileInfo(filePath);
+            if (!fi.Exists || fi.Length <= 0)
+                return false;
+
+            string ext = Path.GetExtension(filePath).ToLowerInvariant();
+            if (ext is ".jpg" or ".jpeg")
+            {
+                using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                if (fs.Length < 4) return false;
+                int b0 = fs.ReadByte();
+                int b1 = fs.ReadByte();
+                if (b0 != 0xFF || b1 != 0xD8) return false; // Invalid JPEG SOI
+
+                // Check last 16 bytes for JPEG EOI (FF D9)
+                long seekPos = Math.Max(0, fs.Length - 16);
+                fs.Seek(seekPos, SeekOrigin.Begin);
+                byte[] tail = new byte[fs.Length - seekPos];
+                int read = fs.Read(tail, 0, tail.Length);
+                for (int i = 0; i < read - 1; i++)
+                {
+                    if (tail[i] == 0xFF && tail[i + 1] == 0xD9)
+                        return true;
+                }
+                return false;
+            }
+
+            if (ext == ".png")
+            {
+                using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                if (fs.Length < 16) return false;
+                byte[] header = new byte[8];
+                if (fs.Read(header, 0, 8) != 8) return false;
+                return header[0] == 0x89 && header[1] == 0x50 && header[2] == 0x4E && header[3] == 0x47;
+            }
+
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Reads the real camera capture date from EXIF metadata (DateTimeOriginal 0x9003 or DateTime 0x0132).
     /// </summary>
     public static DateTime? TryReadExifDateTaken(string imagePath)
