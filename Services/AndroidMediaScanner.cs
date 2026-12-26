@@ -47,8 +47,8 @@ public class AndroidMediaScanner
             "Las fotos y vídeos que has hecho con tu móvil",
             "📸",
             "01_Camara",
-            new[] { @"DCIM\Camera", @"DCIM\OpenCamera", @"DCIM\100ANDRO", @"DCIM\100MEDIA" },
-            false
+            new[] { @"DCIM\Camera", @"DCIM\OpenCamera", @"DCIM\100ANDRO", @"DCIM\100MEDIA", @"DCIM\Restored", @"DCIM\Videocaptures", @"Movies" },
+            true
         ),
         new(
             MediaCategoryType.WhatsApp,
@@ -91,15 +91,15 @@ public class AndroidMediaScanner
             "📱",
             "04_Capturas",
             new[] { @"DCIM\Screenshots", @"Pictures\Screenshots" },
-            false
+            true
         ),
         new(
             MediaCategoryType.Downloads,
-            "Fotos descargadas",
-            "Imágenes y vídeos guardados en la carpeta Descargas",
+            "Fotos descargadas y redes",
+            "Imágenes y vídeos en Descargas, Pictures, Instagram, Facebook...",
             "📥",
             "05_Descargas",
-            new[] { @"Download", @"Downloads" },
+            new[] { @"Download", @"Downloads", @"Pictures\Instagram", @"Pictures\Facebook", @"Pictures\Messenger", @"Pictures\Pinterest", @"DCIM\Facebook" },
             false
         ),
         new(
@@ -302,66 +302,110 @@ public class AndroidMediaScanner
         {
             ct.ThrowIfCancellationRequested();
 
-            string name = f.Name ?? string.Empty;
-            if (string.IsNullOrEmpty(name) || name.StartsWith("."))
-                continue;
-
-            string ext = Path.GetExtension(name);
-            bool isDocument = DocumentExtensions.Contains(ext);
-            bool isImage = ImageExtensions.Contains(ext);
-            bool isVideo = VideoExtensions.Contains(ext);
-
-            if (rule.OnlyDocuments)
+            try
             {
-                if (!isDocument) continue;
+                string name = f.Name ?? string.Empty;
+                if (string.IsNullOrEmpty(name) || name.StartsWith("."))
+                    continue;
+
+                string ext = Path.GetExtension(name);
+                bool isDocument = DocumentExtensions.Contains(ext);
+                bool isImage = ImageExtensions.Contains(ext);
+                bool isVideo = VideoExtensions.Contains(ext);
+
+                if (rule.OnlyDocuments)
+                {
+                    if (!isDocument) continue;
+                }
+                else
+                {
+                    if (!isImage && !isVideo) continue;
+                }
+
+                string fullPath = f.FullName;
+                if (string.IsNullOrEmpty(fullPath) || !seenPaths.Add(fullPath))
+                    continue;
+
+                ulong sizeBytes = 0;
+                try { sizeBytes = f.Length; } catch { }
+
+                DateTime dateTaken = ResolveBestDate(f, name);
+
+                items.Add(new MediaItemInfo
+                {
+                    RemotePath = fullPath,
+                    FileName = name,
+                    SizeBytes = sizeBytes,
+                    DateTaken = dateTaken,
+                    IsVideo = isVideo,
+                    IsDocument = isDocument,
+                    Category = rule.Type,
+                    CategoryFolderName = rule.FolderName
+                });
             }
-            else
+            catch (OperationCanceledException)
             {
-                if (!isImage && !isVideo) continue;
+                throw;
             }
-
-            string fullPath = f.FullName;
-            if (!seenPaths.Add(fullPath))
-                continue;
-
-            DateTime dateTaken = ResolveBestDate(f, name);
-
-            items.Add(new MediaItemInfo
+            catch
             {
-                RemotePath = fullPath,
-                FileName = name,
-                SizeBytes = f.Length,
-                DateTaken = dateTaken,
-                IsVideo = isVideo,
-                IsDocument = isDocument,
-                Category = rule.Type,
-                CategoryFolderName = rule.FolderName
-            });
+                // Skip individual unreadable MTP entries without aborting the entire folder!
+            }
         }
 
         if (recursive)
         {
-            foreach (var sub in dir.EnumerateDirectories())
+            IEnumerable<MediaDirectoryInfo> subDirs;
+            try { subDirs = dir.EnumerateDirectories().ToList(); }
+            catch { return; }
+
+            foreach (var sub in subDirs)
             {
-                if (sub.Name.Equals("Sent", StringComparison.OrdinalIgnoreCase) ||
-                    sub.Name.Equals("Private", StringComparison.OrdinalIgnoreCase) ||
-                    sub.Name.StartsWith("."))
+                try
                 {
-                    continue;
+                    if (string.IsNullOrEmpty(sub.Name) ||
+                        sub.Name.Equals("Sent", StringComparison.OrdinalIgnoreCase) ||
+                        sub.Name.Equals("Private", StringComparison.OrdinalIgnoreCase) ||
+                        sub.Name.Equals(".thumbnails", StringComparison.OrdinalIgnoreCase) ||
+                        sub.Name.StartsWith("."))
+                    {
+                        continue;
+                    }
+                    EnumerateMediaFiles(sub, rule, items, seenPaths, true, ct);
                 }
-                EnumerateMediaFiles(sub, rule, items, seenPaths, true, ct);
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch { }
             }
         }
     }
 
     private static DateTime ResolveBestDate(MediaFileInfo file, string fileName)
     {
-        if (file.DateAuthored.HasValue && file.DateAuthored.Value.Year >= 2000)
-            return file.DateAuthored.Value;
-        if (file.LastWriteTime.HasValue && file.LastWriteTime.Value.Year >= 2000)
-            return file.LastWriteTime.Value;
-        if (file.CreationTime.HasValue && file.CreationTime.Value.Year >= 2000)
-            return file.CreationTime.Value;
+        // Each MTP date property MUST be individually wrapped because Samsung/Android MTP drivers
+        // frequently throw FormatException or COMException on DateAuthored for JPG/MP4 files.
+        try
+        {
+            if (file.DateAuthored.HasValue && file.DateAuthored.Value.Year >= 2000)
+                return file.DateAuthored.Value;
+        }
+        catch { }
+
+        try
+        {
+            if (file.LastWriteTime.HasValue && file.LastWriteTime.Value.Year >= 2000)
+                return file.LastWriteTime.Value;
+        }
+        catch { }
+
+        try
+        {
+            if (file.CreationTime.HasValue && file.CreationTime.Value.Year >= 2000)
+                return file.CreationTime.Value;
+        }
+        catch { }
 
         var m = FileNameDateRegex.Match(fileName);
         if (m.Success &&
