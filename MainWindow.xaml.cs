@@ -1072,18 +1072,15 @@ public partial class MainWindow : Window
                 break;
 
             case DeviceConnectionStatus.ChargingOnly:
-                StateChargingOnlyCard.Visibility = Visibility.Visible;
-                ChargingBrandTitle.Text = $"{info.BrandHintTitle}, pero está en modo «Solo carga»";
-                ChargingStepsText.Text = info.BrandHintSteps;
-                if (_lastSpokenStatus != DeviceConnectionStatus.ChargingOnly)
-                    _voice.Speak($"{info.BrandHintTitle}, pero está en modo solo carga. {info.BrandHintSteps}");
-                break;
-
             case DeviceConnectionStatus.LockedOrNoStorage:
-                StateLockedCard.Visibility = Visibility.Visible;
-                LockedPhoneTitle.Text = $"¡Ya vemos tu {info.DisplayName}, pero tiene la pantalla bloqueada!";
-                if (_lastSpokenStatus != DeviceConnectionStatus.LockedOrNoStorage)
-                    _voice.Speak("Ya vemos tu móvil, pero tiene la pantalla bloqueada. Desbloquéalo con tu PIN o huella y pulsa permitir si te aparece un aviso.");
+                StateChargingOnlyCard.Visibility = Visibility.Visible;
+                string phoneLabel = !string.IsNullOrWhiteSpace(info.DisplayName) ? info.DisplayName : $"móvil {info.Brand}";
+                ChargingBrandTitle.Text = $"¡Ya vemos tu {phoneLabel}! Desbloquéalo y activa «Transferir archivos»";
+                ChargingStepsText.Text = info.BrandHintSteps;
+                bool wasAlreadyWaiting = _lastSpokenStatus == DeviceConnectionStatus.ChargingOnly ||
+                                         _lastSpokenStatus == DeviceConnectionStatus.LockedOrNoStorage;
+                if (!wasAlreadyWaiting)
+                    _voice.Speak($"Ya vemos tu {phoneLabel}. {info.BrandHintSteps}");
                 break;
 
             case DeviceConnectionStatus.Ready:
