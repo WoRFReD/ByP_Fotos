@@ -26,7 +26,7 @@ public class AndroidMediaScanner
     };
 
     private static readonly Regex FileNameDateRegex = new(
-        @"(20\d{2})[-_]?(\d{2})[-_]?(\d{2})",
+        @"(20\d{2})[-_]?(\d{2})[-_]?(\d{2})(?:[-_](\d{2})(\d{2})(\d{2}))?",
         RegexOptions.Compiled);
 
     private record CategoryScanRule(
@@ -165,8 +165,11 @@ public class AndroidMediaScanner
                                 if (!device.DirectoryExists(fullDirPath))
                                     continue;
 
-                                var dirInfo = device.GetDirectoryInfo(fullDirPath);
-                                EnumerateMediaFiles(dirInfo, rule, items, seenPaths, rule.IncludeSubdirectories, ct);
+                                EnumerateMediaFilesSafe(device, fullDirPath, rule, items, seenPaths, rule.IncludeSubdirectories, ct);
+                            }
+                            catch (OperationCanceledException)
+                            {
+                                throw;
                             }
                             catch
                             {
@@ -280,103 +283,183 @@ public class AndroidMediaScanner
         }, ct);
     }
 
-    private static void EnumerateMediaFiles(
-        MediaDirectoryInfo dir,
+    private static void EnumerateMediaFilesSafe(
+        MediaDevice device,
+        string fullDirPath,
         CategoryScanRule rule,
         List<MediaItemInfo> items,
         HashSet<string> seenPaths,
         bool recursive,
         CancellationToken ct)
     {
-        IEnumerable<MediaFileInfo> files;
+        bool enumeratedViaInfo = false;
+        int itemsBefore = items.Count;
+
+        // Strategy 1: Try MediaDirectoryInfo.EnumerateFiles() (fast batch metadata when MTP driver behaves)
         try
         {
-            files = dir.EnumerateFiles();
+            var dirInfo = device.GetDirectoryInfo(fullDirPath);
+            using var enumerator = dirInfo.EnumerateFiles().GetEnumerator();
+            while (enumerator.MoveNext())
+            {
+                ct.ThrowIfCancellationRequested();
+                var f = enumerator.Current;
+                try
+                {
+                    string name = f.Name ?? string.Empty;
+                    if (string.IsNullOrEmpty(name) || name.StartsWith("."))
+                        continue;
+
+                    string ext = Path.GetExtension(name);
+                    bool isDocument = DocumentExtensions.Contains(ext);
+                    bool isImage = ImageExtensions.Contains(ext);
+                    bool isVideo = VideoExtensions.Contains(ext);
+
+                    if (rule.OnlyDocuments)
+                    {
+                        if (!isDocument) continue;
+                    }
+                    else
+                    {
+                        if (!isImage && !isVideo) continue;
+                    }
+
+                    string fullPath = f.FullName;
+                    if (string.IsNullOrEmpty(fullPath) || !seenPaths.Add(fullPath))
+                        continue;
+
+                    ulong sizeBytes = 0;
+                    try { sizeBytes = f.Length; } catch { }
+
+                    DateTime dateTaken = ResolveBestDate(f, name);
+
+                    items.Add(new MediaItemInfo
+                    {
+                        RemotePath = fullPath,
+                        FileName = name,
+                        SizeBytes = sizeBytes,
+                        DateTaken = dateTaken,
+                        IsVideo = isVideo,
+                        IsDocument = isDocument,
+                        Category = rule.Type,
+                        CategoryFolderName = rule.FolderName
+                    });
+                }
+                catch (OperationCanceledException) { throw; }
+                catch { }
+            }
+            enumeratedViaInfo = true;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch
         {
-            return;
+            // MediaDevices v1.10 frequently throws inside MoveNext() on Samsung MTP drivers
+            // when parsing WPD_OBJECT_DATE_AUTHORED on JPG/MP4 files. Fall through to Strategy 2!
+            enumeratedViaInfo = false;
         }
 
-        foreach (var f in files)
+        // Strategy 2 (Samsung MTP bulletproof fallback): device.GetFiles(fullDirPath) returns raw string paths
+        // without constructing MediaFileInfo objects or crashing on Samsung DateAuthored!
+        if (!enumeratedViaInfo || items.Count == itemsBefore)
         {
-            ct.ThrowIfCancellationRequested();
-
+            string[] rawFiles;
             try
             {
-                string name = f.Name ?? string.Empty;
-                if (string.IsNullOrEmpty(name) || name.StartsWith("."))
-                    continue;
-
-                string ext = Path.GetExtension(name);
-                bool isDocument = DocumentExtensions.Contains(ext);
-                bool isImage = ImageExtensions.Contains(ext);
-                bool isVideo = VideoExtensions.Contains(ext);
-
-                if (rule.OnlyDocuments)
-                {
-                    if (!isDocument) continue;
-                }
-                else
-                {
-                    if (!isImage && !isVideo) continue;
-                }
-
-                string fullPath = f.FullName;
-                if (string.IsNullOrEmpty(fullPath) || !seenPaths.Add(fullPath))
-                    continue;
-
-                ulong sizeBytes = 0;
-                try { sizeBytes = f.Length; } catch { }
-
-                DateTime dateTaken = ResolveBestDate(f, name);
-
-                items.Add(new MediaItemInfo
-                {
-                    RemotePath = fullPath,
-                    FileName = name,
-                    SizeBytes = sizeBytes,
-                    DateTaken = dateTaken,
-                    IsVideo = isVideo,
-                    IsDocument = isDocument,
-                    Category = rule.Type,
-                    CategoryFolderName = rule.FolderName
-                });
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
+                rawFiles = device.GetFiles(fullDirPath);
             }
             catch
             {
-                // Skip individual unreadable MTP entries without aborting the entire folder!
+                rawFiles = Array.Empty<string>();
+            }
+
+            int consecutiveInfoFailures = 0;
+            foreach (string filePath in rawFiles)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    if (string.IsNullOrWhiteSpace(filePath)) continue;
+                    string name = Path.GetFileName(filePath);
+                    if (string.IsNullOrEmpty(name) || name.StartsWith(".")) continue;
+
+                    string ext = Path.GetExtension(name);
+                    bool isDocument = DocumentExtensions.Contains(ext);
+                    bool isImage = ImageExtensions.Contains(ext);
+                    bool isVideo = VideoExtensions.Contains(ext);
+
+                    if (rule.OnlyDocuments)
+                    {
+                        if (!isDocument) continue;
+                    }
+                    else
+                    {
+                        if (!isImage && !isVideo) continue;
+                    }
+
+                    if (!seenPaths.Add(filePath))
+                        continue;
+
+                    ulong sizeBytes = 0;
+                    DateTime? fileDate = TryParseDateFromFileName(name);
+
+                    // Try GetFileInfo only if it hasn't been failing on this folder
+                    if (consecutiveInfoFailures < 3)
+                    {
+                        try
+                        {
+                            var fi = device.GetFileInfo(filePath);
+                            sizeBytes = fi.Length;
+                            fileDate ??= ResolveBestDate(fi, name);
+                            consecutiveInfoFailures = 0;
+                        }
+                        catch
+                        {
+                            consecutiveInfoFailures++;
+                        }
+                    }
+
+                    items.Add(new MediaItemInfo
+                    {
+                        RemotePath = filePath,
+                        FileName = name,
+                        SizeBytes = sizeBytes,
+                        DateTaken = fileDate ?? DateTime.Now,
+                        IsVideo = isVideo,
+                        IsDocument = isDocument,
+                        Category = rule.Type,
+                        CategoryFolderName = rule.FolderName
+                    });
+                }
+                catch (OperationCanceledException) { throw; }
+                catch { }
             }
         }
 
         if (recursive)
         {
-            IEnumerable<MediaDirectoryInfo> subDirs;
-            try { subDirs = dir.EnumerateDirectories().ToList(); }
+            string[] subDirs;
+            try { subDirs = device.GetDirectories(fullDirPath); }
             catch { return; }
 
-            foreach (var sub in subDirs)
+            foreach (string subPath in subDirs)
             {
                 try
                 {
-                    if (string.IsNullOrEmpty(sub.Name) ||
-                        sub.Name.Equals("Sent", StringComparison.OrdinalIgnoreCase) ||
-                        sub.Name.Equals("Private", StringComparison.OrdinalIgnoreCase) ||
-                        sub.Name.Equals(".thumbnails", StringComparison.OrdinalIgnoreCase) ||
-                        sub.Name.StartsWith("."))
+                    string subName = Path.GetFileName(subPath.TrimEnd('\\'));
+                    if (string.IsNullOrEmpty(subName) ||
+                        subName.Equals("Sent", StringComparison.OrdinalIgnoreCase) ||
+                        subName.Equals("Private", StringComparison.OrdinalIgnoreCase) ||
+                        subName.Equals(".thumbnails", StringComparison.OrdinalIgnoreCase) ||
+                        subName.StartsWith("."))
                     {
                         continue;
                     }
-                    EnumerateMediaFiles(sub, rule, items, seenPaths, true, ct);
+                    EnumerateMediaFilesSafe(device, subPath, rule, items, seenPaths, true, ct);
                 }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
+                catch (OperationCanceledException) { throw; }
                 catch { }
             }
         }
@@ -384,8 +467,10 @@ public class AndroidMediaScanner
 
     private static DateTime ResolveBestDate(MediaFileInfo file, string fileName)
     {
-        // Each MTP date property MUST be individually wrapped because Samsung/Android MTP drivers
-        // frequently throw FormatException or COMException on DateAuthored for JPG/MP4 files.
+        var fromName = TryParseDateFromFileName(fileName);
+        if (fromName.HasValue)
+            return fromName.Value;
+
         try
         {
             if (file.DateAuthored.HasValue && file.DateAuthored.Value.Year >= 2000)
@@ -407,6 +492,11 @@ public class AndroidMediaScanner
         }
         catch { }
 
+        return DateTime.Now;
+    }
+
+    private static DateTime? TryParseDateFromFileName(string fileName)
+    {
         var m = FileNameDateRegex.Match(fileName);
         if (m.Success &&
             int.TryParse(m.Groups[1].Value, out int y) &&
@@ -414,10 +504,17 @@ public class AndroidMediaScanner
             int.TryParse(m.Groups[3].Value, out int d) &&
             mo >= 1 && mo <= 12 && d >= 1 && d <= 31)
         {
-            try { return new DateTime(y, mo, d); } catch { }
+            int hh = 12, mm = 0, ss = 0;
+            if (m.Groups[4].Success &&
+                int.TryParse(m.Groups[4].Value, out int h) && h >= 0 && h <= 23 &&
+                int.TryParse(m.Groups[5].Value, out int min) && min >= 0 && min <= 59 &&
+                int.TryParse(m.Groups[6].Value, out int sec) && sec >= 0 && sec <= 59)
+            {
+                hh = h; mm = min; ss = sec;
+            }
+            try { return new DateTime(y, mo, d, hh, mm, ss); } catch { }
         }
-
-        return DateTime.Now;
+        return null;
     }
 
     private static List<string> GetStorageRoots(MediaDevice device)

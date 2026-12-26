@@ -91,6 +91,13 @@ public partial class MainWindow : Window
 
         Loaded += async (_, _) =>
         {
+            // Auto-fit window cleanly inside smaller laptop screens (e.g. 1366x768) so title bar (_ □ X) is ALWAYS visible
+            var wa = SystemParameters.WorkArea;
+            if (Width > wa.Width * 0.94) Width = Math.Max(MinWidth, wa.Width * 0.94);
+            if (Height > wa.Height * 0.92) Height = Math.Max(MinHeight, wa.Height * 0.92);
+            Left = wa.Left + Math.Max(0, (wa.Width - Width) / 2);
+            Top = wa.Top + Math.Max(0, (wa.Height - Height) / 2);
+
             ShowStep(0);
             RefreshResumeBanner();
             await PollPhoneAsync();
