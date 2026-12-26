@@ -120,6 +120,7 @@ public partial class MainWindow : Window
 
         Closed += (_, _) =>
         {
+            PowerKeepAwakeService.ForceReset();
             _pollTimer.Stop();
             _scanCts?.Cancel();
             _thumbCts?.Cancel();
@@ -812,6 +813,7 @@ public partial class MainWindow : Window
 
         var progress = new Progress<string>(msg => ScanStatusText.Text = msg);
 
+        PowerKeepAwakeService.PreventSleep();
         try
         {
             _scannedCategories = await _googleScanner.ScanAsync(
@@ -834,6 +836,10 @@ public partial class MainWindow : Window
             ScanningCard.Visibility = Visibility.Collapsed;
             System.Windows.MessageBox.Show($"Error al analizar Google Takeout:\n{ex.Message}", "Aviso", MessageBoxButton.OK, MessageBoxImage.Warning);
             ShowStep(1);
+        }
+        finally
+        {
+            PowerKeepAwakeService.AllowSleep();
         }
     }
 
@@ -867,6 +873,7 @@ public partial class MainWindow : Window
 
         var progress = new Progress<string>(msg => PcDiscoverStatusText.Text = msg);
 
+        PowerKeepAwakeService.PreventSleep();
         try
         {
             string? excludeDest = _isAllInOne || _userPickedCustomDestination ? _selectedDestination : null;
@@ -900,6 +907,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            PowerKeepAwakeService.AllowSleep();
             PcDiscoverStatusBar.Visibility = Visibility.Collapsed;
             AutoDiscoverDrivesBtn.IsEnabled = true;
         }
@@ -992,6 +1000,7 @@ public partial class MainWindow : Window
 
         var progress = new Progress<string>(msg => ScanStatusText.Text = msg);
 
+        PowerKeepAwakeService.PreventSleep();
         try
         {
             _scannedCategories = await _localScanner.ScanAsync(
@@ -1014,6 +1023,10 @@ public partial class MainWindow : Window
             ScanningCard.Visibility = Visibility.Collapsed;
             System.Windows.MessageBox.Show($"Error al analizar las carpetas:\n{ex.Message}", "Aviso", MessageBoxButton.OK, MessageBoxImage.Warning);
             ShowStep(1);
+        }
+        finally
+        {
+            PowerKeepAwakeService.AllowSleep();
         }
     }
 
@@ -1121,6 +1134,7 @@ public partial class MainWindow : Window
 
         var progress = new Progress<string>(msg => ScanStatusText.Text = msg);
 
+        PowerKeepAwakeService.PreventSleep();
         try
         {
             _scannedCategories = await _scanner.ScanAsync(
@@ -1147,6 +1161,10 @@ public partial class MainWindow : Window
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
             ShowStep(1);
+        }
+        finally
+        {
+            PowerKeepAwakeService.AllowSleep();
         }
     }
 
@@ -1503,6 +1521,7 @@ public partial class MainWindow : Window
                 _checkpoint.SaveSession(_activeSession);
         };
 
+        PowerKeepAwakeService.PreventSleep();
         try
         {
             _lastBackupResult = _mode switch
@@ -1551,6 +1570,10 @@ public partial class MainWindow : Window
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
             ShowStep(3);
+        }
+        finally
+        {
+            PowerKeepAwakeService.AllowSleep();
         }
     }
 
@@ -1765,11 +1788,20 @@ public partial class MainWindow : Window
 
         var progress = new Progress<BackupProgress>(p => DeleteStatusText.Text = p.StatusMessage);
 
-        var (deleted, failed) = await _backupService.DeleteVerifiedFromPhoneAsync(
-            _currentPhone.DeviceId,
-            _lastBackupResult.VerifiedItems,
-            progress,
-            CancellationToken.None);
+        PowerKeepAwakeService.PreventSleep();
+        int deleted, failed;
+        try
+        {
+            (deleted, failed) = await _backupService.DeleteVerifiedFromPhoneAsync(
+                _currentPhone.DeviceId,
+                _lastBackupResult.VerifiedItems,
+                progress,
+                CancellationToken.None);
+        }
+        finally
+        {
+            PowerKeepAwakeService.AllowSleep();
+        }
 
         DeleteStatusText.Text = failed == 0
             ? $"✅ ¡Listo! Se han borrado {deleted:N0} archivos del móvil para liberar espacio. Tus copias siguen a salvo en el ordenador."
