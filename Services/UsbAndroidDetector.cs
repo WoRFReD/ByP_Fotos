@@ -29,12 +29,40 @@ public class UsbAndroidDetector
 
     private static readonly Regex VidRegex = new(@"VID_([0-9A-Fa-f]{4})", RegexOptions.Compiled);
 
+    public static bool IsRealPortablePhoneDevice(MediaDevice device)
+    {
+        string id = device.DeviceId ?? string.Empty;
+        string friendly = device.FriendlyName ?? string.Empty;
+        string desc = device.Description ?? string.Empty;
+
+        // Windows WPD exposes USB external hard drives, pendrives, and SD card readers as "wpdbusenum" / "usbstor" / "storage#volume".
+        // These are NOT Android phones — skip them!
+        if (id.Contains("wpdbusenum", StringComparison.OrdinalIgnoreCase) ||
+            id.Contains("usbstor", StringComparison.OrdinalIgnoreCase) ||
+            id.Contains("storage#volume", StringComparison.OrdinalIgnoreCase) ||
+            id.Contains("swd#wpdbusenum", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        // Also skip raw drive-letter labels like "E:\" or "Disco local (D:)"
+        if (friendly.Length == 3 && friendly[1] == ':' && friendly[2] == '\\')
+            return false;
+        if (desc.Contains("Mass Storage", StringComparison.OrdinalIgnoreCase) ||
+            desc.Contains("USB Drive", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        return true;
+    }
+
     public DetectedPhoneInfo Detect()
     {
-        // 1. First check Windows Portable Devices (MTP/PTP)
+        // 1. First check Windows Portable Devices (MTP/PTP), strictly excluding USB hard drives & pendrives!
         try
         {
-            var devices = MediaDevice.GetDevices().ToList();
+            var devices = MediaDevice.GetDevices()
+                .Where(IsRealPortablePhoneDevice)
+                .ToList();
             foreach (var device in devices)
             {
                 string friendly = !string.IsNullOrWhiteSpace(device.FriendlyName)
@@ -216,7 +244,7 @@ public class UsbAndroidDetector
                 info.BrandHintSteps =
                     "1. Desbloquea la pantalla de tu Samsung (con tu PIN, patrón o huella).\n" +
                     "2. Si aparece un aviso que dice «¿Permitir acceso a los datos del teléfono?», pulsa en PERMITIR.\n" +
-                    "3. Si no sale el aviso, desliza el dedo desde arriba hacia abajo, toca en «Cargando este dispositivo por USB» y elige «Transferir archivos».";
+                    "3. Si no sale el aviso, desliza el dedo desde arriba hacia abajo, toca en «Cargando este dispositivo por USB» y elige «Transferir archivos / Android Auto» (mejor que «Transferir imágenes» para ver también WhatsApp).";
                 break;
 
             case "Xiaomi":

@@ -112,8 +112,9 @@ public class BackupService
 
             Directory.CreateDirectory(destinationRoot);
 
-            var device = MediaDevice.GetDevices().FirstOrDefault(d => d.DeviceId == deviceId)
-                         ?? MediaDevice.GetDevices().FirstOrDefault();
+            var phoneDevices = MediaDevice.GetDevices().Where(UsbAndroidDetector.IsRealPortablePhoneDevice).ToList();
+            var device = phoneDevices.FirstOrDefault(d => d.DeviceId == deviceId)
+                         ?? phoneDevices.FirstOrDefault();
 
             if (device == null)
             {
@@ -817,8 +818,9 @@ public class BackupService
             int failed = 0;
             int total = verifiedItems.Count;
 
-            var device = MediaDevice.GetDevices().FirstOrDefault(d => d.DeviceId == deviceId)
-                         ?? MediaDevice.GetDevices().FirstOrDefault();
+            var phoneDevices = MediaDevice.GetDevices().Where(UsbAndroidDetector.IsRealPortablePhoneDevice).ToList();
+            var device = phoneDevices.FirstOrDefault(d => d.DeviceId == deviceId)
+                         ?? phoneDevices.FirstOrDefault();
 
             if (device == null) return (0, total);
 

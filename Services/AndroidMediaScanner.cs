@@ -141,18 +141,24 @@ public class AndroidMediaScanner
 
             var result = new List<MediaCategoryGroup>();
             var allDevices = MediaDevice.GetDevices().ToList();
-            log.AppendLine($"MediaDevice.GetDevices() count: {allDevices.Count}");
+            var phoneDevices = allDevices.Where(UsbAndroidDetector.IsRealPortablePhoneDevice).ToList();
+            log.AppendLine($"MediaDevice.GetDevices() total={allDevices.Count}, filteredPhones={phoneDevices.Count}");
             foreach (var d in allDevices)
             {
-                log.AppendLine($"  - Friendly='{d.FriendlyName}' Desc='{d.Description}' Manuf='{d.Manufacturer}' Model='{d.Model}' Id='{d.DeviceId}'");
+                bool isPhone = UsbAndroidDetector.IsRealPortablePhoneDevice(d);
+                string fn = "";
+                string desc = "";
+                try { fn = d.FriendlyName ?? ""; } catch { }
+                try { desc = d.Description ?? ""; } catch { }
+                log.AppendLine($"  - [isPhone={isPhone}] Friendly='{fn}' Desc='{desc}' Id='{d.DeviceId}'");
             }
 
-            var device = allDevices.FirstOrDefault(d => d.DeviceId == deviceId)
-                         ?? allDevices.FirstOrDefault();
+            var device = phoneDevices.FirstOrDefault(d => d.DeviceId == deviceId)
+                         ?? phoneDevices.FirstOrDefault();
 
             if (device == null)
             {
-                log.AppendLine("ERROR: No MediaDevice found.");
+                log.AppendLine("ERROR: No Android MTP phone found (only USB drives or disconnected).");
                 WriteDiagnosticLog(log);
                 return result;
             }
@@ -160,7 +166,11 @@ public class AndroidMediaScanner
             try
             {
                 device.Connect();
-                log.AppendLine($"Connected to: Friendly='{device.FriendlyName}' Model='{device.Model}'");
+                string connFriendly = "";
+                string connModel = "";
+                try { connFriendly = device.FriendlyName ?? ""; } catch { }
+                try { connModel = device.Model ?? ""; } catch { }
+                log.AppendLine($"Connected to: Friendly='{connFriendly}' Model='{connModel}'");
 
                 var roots = GetStorageRoots(device, log);
                 log.AppendLine($"Resolved storage roots ({roots.Count}): {string.Join(" | ", roots)}");
@@ -289,8 +299,9 @@ public class AndroidMediaScanner
     {
         return Task.Run(() =>
         {
-            var device = MediaDevice.GetDevices().FirstOrDefault(d => d.DeviceId == deviceId)
-                         ?? MediaDevice.GetDevices().FirstOrDefault();
+            var phoneDevices = MediaDevice.GetDevices().Where(UsbAndroidDetector.IsRealPortablePhoneDevice).ToList();
+            var device = phoneDevices.FirstOrDefault(d => d.DeviceId == deviceId)
+                         ?? phoneDevices.FirstOrDefault();
             if (device == null) return;
 
             try
