@@ -91,12 +91,12 @@ public partial class MainWindow : Window
 
         Loaded += async (_, _) =>
         {
-            // Auto-fit window cleanly inside smaller laptop screens (e.g. 1366x768) so title bar (_ □ X) is ALWAYS visible
+            // Fit window flush from the top of the screen down to the taskbar, centered horizontally
             var wa = SystemParameters.WorkArea;
-            if (Width > wa.Width * 0.94) Width = Math.Max(MinWidth, wa.Width * 0.94);
-            if (Height > wa.Height * 0.92) Height = Math.Max(MinHeight, wa.Height * 0.92);
+            Width = Math.Max(MinWidth, Math.Min(860, wa.Width * 0.94));
+            Height = wa.Height;
             Left = wa.Left + Math.Max(0, (wa.Width - Width) / 2);
-            Top = wa.Top + Math.Max(0, (wa.Height - Height) / 2);
+            Top = wa.Top;
 
             ShowStep(0);
             RefreshResumeBanner();
@@ -1158,6 +1158,9 @@ public partial class MainWindow : Window
         ScanningCard.Visibility = Visibility.Collapsed;
         ScanResultsPanel.Visibility = Visibility.Visible;
         CategoriesItemsControl.ItemsSource = _scannedCategories;
+        OpenDiagLogBtn.Visibility = (_mode == WizardMode.Phone && File.Exists(AndroidMediaScanner.LastDiagnosticLogPath))
+            ? Visibility.Visible
+            : Visibility.Collapsed;
 
         int totalFiles = _scannedCategories.Sum(c => c.TotalCount);
         ulong totalBytes = _scannedCategories.Aggregate(0UL, (acc, c) => acc + c.TotalBytes);
@@ -1218,6 +1221,22 @@ public partial class MainWindow : Window
         _scanCts?.Cancel();
         _thumbCts?.Cancel();
         ShowStep(1);
+    }
+
+    private void OpenDiagnosticLog_Click(object sender, RoutedEventArgs e)
+    {
+        if (File.Exists(AndroidMediaScanner.LastDiagnosticLogPath))
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = AndroidMediaScanner.LastDiagnosticLogPath,
+                    UseShellExecute = true
+                });
+            }
+            catch { }
+        }
     }
 
     // ==================== STEP 3: DESTINATION ====================
@@ -1784,6 +1803,20 @@ public partial class MainWindow : Window
             OtaBannerTitle.Text = $"🚀 Nueva versión disponible: {release.TagName}{sizeText}";
             OtaBannerNotes.Text = release.ReleaseNotes.Replace("\r", " ").Replace("\n", " ").Trim();
             OtaUpdateBanner.Visibility = Visibility.Visible;
+
+            // Automatic popup asking the user if they want to install the new version right away
+            var ask = System.Windows.MessageBox.Show(
+                $"🚀 ¡Hay una nueva versión disponible de B&P ({release.TagName}{sizeText})!\n\n" +
+                $"{release.ReleaseNotes}\n\n" +
+                $"¿Quieres descargar e instalar la actualización ahora?",
+                "Nueva actualización disponible",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Information);
+
+            if (ask == MessageBoxResult.Yes)
+            {
+                await StartOtaDownloadAsync();
+            }
         }
         else if (showUpToDateMessage)
         {
@@ -1811,6 +1844,11 @@ public partial class MainWindow : Window
     }
 
     private async void DownloadOtaUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        await StartOtaDownloadAsync();
+    }
+
+    private async Task StartOtaDownloadAsync()
     {
         if (_availableUpdate == null || _isDownloadingOta)
             return;

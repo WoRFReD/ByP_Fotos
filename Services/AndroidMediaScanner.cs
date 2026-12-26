@@ -125,6 +125,8 @@ public class AndroidMediaScanner
         )
     };
 
+    public static string LastDiagnosticLogPath { get; private set; } = string.Empty;
+
     public Task<List<MediaCategoryGroup>> ScanAsync(
         string deviceId,
         int testLimit,
@@ -133,17 +135,64 @@ public class AndroidMediaScanner
     {
         return Task.Run(() =>
         {
+            var log = new System.Text.StringBuilder();
+            log.AppendLine($"=== B&P MTP DIAGNOSTIC LOG ({DateTime.Now:yyyy-MM-dd HH:mm:ss}) ===");
+            log.AppendLine($"AppVersion: {App.AppVersion}");
+
             var result = new List<MediaCategoryGroup>();
-            var device = MediaDevice.GetDevices().FirstOrDefault(d => d.DeviceId == deviceId)
-                         ?? MediaDevice.GetDevices().FirstOrDefault();
+            var allDevices = MediaDevice.GetDevices().ToList();
+            log.AppendLine($"MediaDevice.GetDevices() count: {allDevices.Count}");
+            foreach (var d in allDevices)
+            {
+                log.AppendLine($"  - Friendly='{d.FriendlyName}' Desc='{d.Description}' Manuf='{d.Manufacturer}' Model='{d.Model}' Id='{d.DeviceId}'");
+            }
+
+            var device = allDevices.FirstOrDefault(d => d.DeviceId == deviceId)
+                         ?? allDevices.FirstOrDefault();
 
             if (device == null)
+            {
+                log.AppendLine("ERROR: No MediaDevice found.");
+                WriteDiagnosticLog(log);
                 return result;
+            }
 
             try
             {
                 device.Connect();
-                var roots = GetStorageRoots(device);
+                log.AppendLine($"Connected to: Friendly='{device.FriendlyName}' Model='{device.Model}'");
+
+                var roots = GetStorageRoots(device, log);
+                log.AppendLine($"Resolved storage roots ({roots.Count}): {string.Join(" | ", roots)}");
+
+                foreach (var root in roots)
+                {
+                    try
+                    {
+                        var topDirs = device.GetDirectories(root);
+                        log.AppendLine($"Top dirs under '{root}' ({topDirs.Length}): {string.Join(", ", topDirs.Take(30))}");
+                    }
+                    catch (Exception ex)
+                    {
+                        log.AppendLine($"GetDirectories('{root}') FAILED: {ex.GetType().Name}: {ex.Message}");
+                    }
+
+                    try
+                    {
+                        string dcimPath = CombineMtpPath(root, "DCIM");
+                        bool dcimExists = device.DirectoryExists(dcimPath);
+                        log.AppendLine($"DCIM check '{dcimPath}' exists={dcimExists}");
+                        if (dcimExists)
+                        {
+                            var dcimSubs = device.GetDirectories(dcimPath);
+                            log.AppendLine($"  DCIM subdirs ({dcimSubs.Length}): {string.Join(", ", dcimSubs.Take(20))}");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        log.AppendLine($"DCIM inspect FAILED: {ex.GetType().Name}: {ex.Message}");
+                    }
+                }
 
                 foreach (var rule in Rules)
                 {
@@ -162,18 +211,22 @@ public class AndroidMediaScanner
 
                             try
                             {
-                                if (!device.DirectoryExists(fullDirPath))
+                                bool exists = device.DirectoryExists(fullDirPath);
+                                if (!exists)
                                     continue;
 
-                                EnumerateMediaFilesSafe(device, fullDirPath, rule, items, seenPaths, rule.IncludeSubdirectories, ct);
+                                log.AppendLine($"[Rule:{rule.Type}] Scanning '{fullDirPath}' (recursive={rule.IncludeSubdirectories}, onlyDocs={rule.OnlyDocuments})");
+                                int before = items.Count;
+                                EnumerateMediaFilesSafe(device, fullDirPath, rule, items, seenPaths, rule.IncludeSubdirectories, ct, log);
+                                log.AppendLine($"  -> Added {items.Count - before} items from '{fullDirPath}'");
                             }
                             catch (OperationCanceledException)
                             {
                                 throw;
                             }
-                            catch
+                            catch (Exception ex)
                             {
-                                // Folder inaccessible or does not exist
+                                log.AppendLine($"[Rule:{rule.Type}] ERROR on '{fullDirPath}': {ex.GetType().Name}: {ex.Message}");
                             }
                         }
                     }
@@ -201,13 +254,31 @@ public class AndroidMediaScanner
                     }
                 }
             }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                log.AppendLine($"FATAL SCAN ERROR: {ex.GetType().Name}: {ex.Message}\n{ex.StackTrace}");
+                throw;
+            }
             finally
             {
+                WriteDiagnosticLog(log);
                 try { if (device.IsConnected) device.Disconnect(); } catch { }
             }
 
             return result;
         }, ct);
+    }
+
+    private static void WriteDiagnosticLog(System.Text.StringBuilder log)
+    {
+        try
+        {
+            string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            string logPath = Path.Combine(desktop, "ByP_diagnostico.log");
+            File.WriteAllText(logPath, log.ToString());
+            LastDiagnosticLogPath = logPath;
+        }
+        catch { }
     }
 
     public Task LoadPreviewThumbnailsAsync(
@@ -290,7 +361,8 @@ public class AndroidMediaScanner
         List<MediaItemInfo> items,
         HashSet<string> seenPaths,
         bool recursive,
-        CancellationToken ct)
+        CancellationToken ct,
+        System.Text.StringBuilder log)
     {
         bool enumeratedViaInfo = false;
         int itemsBefore = items.Count;
@@ -300,13 +372,17 @@ public class AndroidMediaScanner
         {
             var dirInfo = device.GetDirectoryInfo(fullDirPath);
             using var enumerator = dirInfo.EnumerateFiles().GetEnumerator();
+            int rawSeen = 0;
+            var sampleNames = new List<string>();
             while (enumerator.MoveNext())
             {
                 ct.ThrowIfCancellationRequested();
+                rawSeen++;
                 var f = enumerator.Current;
                 try
                 {
                     string name = f.Name ?? string.Empty;
+                    if (sampleNames.Count < 5) sampleNames.Add(name);
                     if (string.IsNullOrEmpty(name) || name.StartsWith("."))
                         continue;
 
@@ -346,18 +422,21 @@ public class AndroidMediaScanner
                     });
                 }
                 catch (OperationCanceledException) { throw; }
-                catch { }
+                catch (Exception ex)
+                {
+                    if (rawSeen <= 3) log.AppendLine($"    [S1 inner err] {ex.GetType().Name}: {ex.Message}");
+                }
             }
             enumeratedViaInfo = true;
+            log.AppendLine($"    [S1] rawSeen={rawSeen}, matched={items.Count - itemsBefore}, samples=[{string.Join(", ", sampleNames)}]");
         }
         catch (OperationCanceledException)
         {
             throw;
         }
-        catch
+        catch (Exception ex)
         {
-            // MediaDevices v1.10 frequently throws inside MoveNext() on Samsung MTP drivers
-            // when parsing WPD_OBJECT_DATE_AUTHORED on JPG/MP4 files. Fall through to Strategy 2!
+            log.AppendLine($"    [S1 FAILED] {ex.GetType().Name}: {ex.Message}");
             enumeratedViaInfo = false;
         }
 
@@ -369,9 +448,11 @@ public class AndroidMediaScanner
             try
             {
                 rawFiles = device.GetFiles(fullDirPath);
+                log.AppendLine($"    [S2] GetFiles count={rawFiles.Length}, samples=[{string.Join(", ", rawFiles.Take(5))}]");
             }
-            catch
+            catch (Exception ex)
             {
+                log.AppendLine($"    [S2 FAILED] {ex.GetType().Name}: {ex.Message}");
                 rawFiles = Array.Empty<string>();
             }
 
@@ -457,7 +538,7 @@ public class AndroidMediaScanner
                     {
                         continue;
                     }
-                    EnumerateMediaFilesSafe(device, subPath, rule, items, seenPaths, true, ct);
+                    EnumerateMediaFilesSafe(device, subPath, rule, items, seenPaths, true, ct, log);
                 }
                 catch (OperationCanceledException) { throw; }
                 catch { }
@@ -517,18 +598,24 @@ public class AndroidMediaScanner
         return null;
     }
 
-    private static List<string> GetStorageRoots(MediaDevice device)
+    private static List<string> GetStorageRoots(MediaDevice device, System.Text.StringBuilder log)
     {
         var roots = new List<string>();
         try
         {
-            foreach (var drive in device.GetDrives())
+            var drives = device.GetDrives();
+            log.AppendLine($"GetDrives() count: {drives.Length}");
+            foreach (var drive in drives)
             {
+                log.AppendLine($"  Drive: Name='{drive.Name}' RootFull='{drive.RootDirectory?.FullName}' Total={drive.TotalSize} Free={drive.TotalFreeSpace}");
                 if (!string.IsNullOrWhiteSpace(drive.RootDirectory?.FullName))
                     roots.Add(drive.RootDirectory.FullName);
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            log.AppendLine($"GetDrives() FAILED: {ex.GetType().Name}: {ex.Message}");
+        }
 
         if (roots.Count == 0)
         {
@@ -536,11 +623,15 @@ public class AndroidMediaScanner
             {
                 foreach (var dir in device.GetRootDirectory().EnumerateDirectories())
                 {
+                    log.AppendLine($"  RootDir child: Name='{dir.Name}' Full='{dir.FullName}'");
                     if (!string.IsNullOrWhiteSpace(dir.FullName))
                         roots.Add(dir.FullName);
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                log.AppendLine($"GetRootDirectory() FAILED: {ex.GetType().Name}: {ex.Message}");
+            }
         }
 
         return roots;
